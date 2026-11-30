@@ -14,6 +14,7 @@ function Controls() {
   const planner = usePlanner()
   return (
     <div>
+      <button onClick={() => planner.setServings(3, 6)}>t:chili-6</button>
       <button onClick={() => planner.setServings(4, 6)}>t:salmon-6</button>
       <button onClick={() => planner.setOpen(4)}>t:clear-thu</button>
       <button onClick={() => planner.setOpen(3)}>t:clear-wed</button>
@@ -78,6 +79,28 @@ describe('ShoppingPage', () => {
     click('By meal')
     expect(screen.getByRole('region', { name: 'Thursday · Seared salmon, lemon-herb orzo' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Produce' })).toBeNull()
+  })
+
+  test('labels repeated quantities as a weekly total and preserves one purchase after servings change', () => {
+    renderPage('shopping')
+    const getOnions = () => screen.getAllByRole('checkbox', { name: /yellow onions/ }) as HTMLInputElement[]
+    const toBuy = () => Number(screen.getByText(/to buy · \d+ items/).textContent?.match(/^(\d+) to buy/)?.[1])
+    const before = toBuy()
+    expect(getOnions()).toHaveLength(1)
+    expect(screen.getByRole('checkbox', { name: /yellow onions/, description: '3' })).toBeTruthy()
+    click('By meal')
+    expect(screen.getAllByRole('checkbox', { name: /yellow onions/, description: '3 total this week' })).toHaveLength(2)
+    fireEvent.click(getOnions()[0])
+    expect(getOnions().every((box) => box.checked)).toBe(true)
+    expect(toBuy()).toBe(before - 1)
+    click('t:chili-6')
+    expect(screen.getAllByRole('checkbox', { name: /yellow onions/, description: '4 total this week' })).toHaveLength(2)
+    expect(getOnions().every((box) => !box.checked)).toBe(true)
+    expect(screen.getAllByText('need 1 more (you checked 3)')).toHaveLength(2)
+    click('By aisle')
+    expect(getOnions()).toHaveLength(1)
+    expect(screen.getByRole('checkbox', { name: /yellow onions/, description: '4' })).toBeTruthy()
+    expect(screen.getByText('need 1 more (you checked 3)')).toBeTruthy()
   })
 
   test('checking a row strikes it and updates the count', () => {
