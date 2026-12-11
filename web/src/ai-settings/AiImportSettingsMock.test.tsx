@@ -18,7 +18,12 @@ describe('AiImportSettingsMock', () => {
     expect(document.getElementById(connect.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/unconfirmed/i)
     expect((screen.getByRole('button', { name: 'Disconnect' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByText(/synthetic demo/i)).toBeNull()
-    expect(screen.getByText(/only the recipe text you submit/i)).toBeTruthy()
+    expect(screen.getByText(/only the recipe text you submit/i).textContent).toMatch(/not available/i)
+    expect(screen.queryByText(/uses your own approved/i)).toBeNull()
+    const s = screen.getByRole('switch')
+    expect(screen.getByRole('switch', { name: 'AI recipe import' })).toBe(s)
+    expect(document.getElementById(s.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/stays off/i)
+    expect(screen.getByRole('status').textContent).toMatch(/Not eligible/)
   })
   it('synthetic demo walks Not eligible → Not connected → Ready → Reconnect → disconnect, labelled honestly', () => {
     render(<AiImportSettingsMock syntheticDemo />)
@@ -33,6 +38,9 @@ describe('AiImportSettingsMock', () => {
     fireEvent.click(screen.getByText('Demo: revoke grant'))
     expect(status()).toBe('Reconnect')
     expect(sw().checked).toBe(false)
+    expect(document.getElementById('ai-connect-reason')?.textContent).toMatch(/disconnect/i)
+    expect(document.getElementById('ai-connect-reason')?.textContent).not.toMatch(/already connected/i)
+    expect((screen.getByRole('button', { name: 'Disconnect' }) as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(screen.getByText('Demo: reconnect'))
     expect(status()).toBe('Ready')
     expect(sw().checked).toBe(false) // no silent resume
