@@ -10,6 +10,7 @@ import {
   useNavigate,
 } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
+import { AccountRecipeExtraction } from './recipes/RecipeExtraction'
 import {
   AuthCodeVerificationError,
   AuthCredentialsError,
@@ -151,7 +152,7 @@ export function AppRoutes({ plannerStorage }: { plannerStorage?: StorageLike | n
           <Route path="/week" element={<WeekPage />} />
           <Route path="/connect" element={<ConnectPage />} />
           <Route path="/recipes" element={<RecipesPage />} />
-          <Route path="/recipes/new" element={<RecipeFormPage mode="new" />} />
+          <Route path="/recipes/new" element={<AccountRecipeExtraction><RecipeFormPage mode="new" /></AccountRecipeExtraction>} />
           <Route path="/recipes/by-id/:recipeId" element={<RecipeDetailPage />} />
           <Route path="/recipes/by-id/:recipeId/edit" element={<RecipeFormPage mode="edit" />} />
           <Route path="/recipes/:recipeId" element={<RecipeDetailPage />} />
