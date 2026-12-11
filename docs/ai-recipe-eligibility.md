@@ -1,0 +1,35 @@
+# AI recipe import: hosted eligibility finding (#116)
+
+Research date: 2026-12-11 UTC. Baseline: develop `ee36f2716dda9fa7cf1da60f75b7bb2a13123986`.
+Status: **hosted delegated plan access is not established; live import stays off**.
+This is a research finding, not enrollment, an approved integration, or proof of a user's eligibility. Only documentation was fetched; no authorization, discovery, token, model-catalog or inference endpoint was called.
+
+## What applies to this application
+
+Meal Planner runs a remotely hosted, multi-account website on Go/Vercel with Neon authentication. A public source repository does not make this hosted deployment a locally hosted client. OpenAI's [plan-usage overview](https://developers.openai.com/siwc/token-sharing-open-source) describes the open-source/local flow and directs paid or remotely hosted apps to an [interest form](https://openai.com/form/sign-in-with-chatgpt-interest/). No app-specific hosted plan-usage approval or registration was established in this read-only check. Do not adapt its loopback/dynamic-client registration into a hosted callback or activate it on that assumption.
+
+The [quickstart](https://developers.openai.com/siwc/quickstart) separates identity and inference permission. An OpenAI ID token or matching email does not prove delegated plan access; separate Responses scopes and user consent are required. The documented eligible consumer plans are Plus and Pro, subject to app approval and account/workspace policy. Neither a checkbox, API credits nor an API key establishes those permissions.
+
+The [website guide](https://developers.openai.com/siwc/website) describes an identity integration available through a limited partner trial. It requires a registered client and exact callback per environment, verified OpenID Connect identity and protected transaction state. It does not grant this app plan inference. The [client registration guide](https://developers.openai.com/siwc/request-client-id) requires organization enablement, authorized management and review; development testers must belong to the registering Platform organization. These are additional approval/setup facts to establish, not tasks authorized here.
+
+## Conditional contract facts, not a hosted entitlement
+
+The following come from the documented open-source/local route. Confirm the applicable hosted contract with OpenAI before adopting them for this app:
+
+- [Sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) uses authorization code with PKCE, nonce and state, validates ID-token issuer/audience/expiry/signature, and treats verified subject as identity. Its identity scopes are separate from `resource.invoke` and `chatgpt.tokens.use.direct`; a valid identity token alone does not authorize inference. The local route uses a loopback callback and a registration bound to the user/workspace; do not copy this registration into a shared hosted service.
+- [Models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) requires the selected user's model catalog. No fixed extraction model, including the former #115 API-price example, is approved here. HTTP Responses requests use `store: false`, `stream: true`, self-contained input and explicit terminal completion. Streaming deltas are provisional; failed/incomplete/interrupted responses must never fill the editor.
+- [Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) disallows several ordinary API fields, including `max_output_tokens`, and requires the streaming contract. These pages do not establish a hosted entitlement or sufficient strict JSON-schema compatibility for this extractor. Obtain explicit hosted confirmation of schema support, available models, output/usage limits and failure semantics before a live adapter. A local response-size/deadline guard is not a substitute for an approved effective usage cap.
+- [Errors and recovery](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) distinguishes ineligibility, exhausted allowance, unavailable usage verification and unsupported capabilities. Stop the affected request without changing credentials or billing paths. This project forbids retries and any owner/global-key, BYOK or provider fallback under these tickets. Retain only safe error categories/request correlation, never raw recipe/output or credentials in logs.
+- [Accounts and sessions](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions) keeps registrations and rotating credentials separate, serializes refresh, documents revocation and notes that disconnection is not pushed to the app. Its Plus usage window is shared across participating apps; there is no separate allowance for this importer. No amount, reset time or billing estimate should be invented. Future controls must recheck admission and fail closed when it cannot be established.
+
+## Linking boundary for the mock and future review
+
+Neon remains the Meal Planner login. Begin an explicit link in the signed-in account's Settings using a recent verified app session; prove the chosen OpenAI identity independently. Different emails are allowed. Email is display metadata only and must never join accounts or select a grant. Bind the app issuer/subject, provider issuer/subject, approved client registration, environment and initiating-session transaction; validate the exact callback and consume the transaction atomically once.
+
+Reject session switches, mismatched identity, replay and existing-link conflicts. No login replacement, grant sharing, automatic account merge or silent reassignment is allowed. Switching requires explicit disconnect and new consent. The future server, not browser-supplied IDs, must select a per-user connection and enforce opt-in, current eligibility, expiry/revocation, quota and environment kill switch before each call. Turn-off/disconnect must disable immediately and prevent late requests/results from using an obsolete connection version. Managed encryption, storage and remote revocation remain unimplemented and unapproved.
+
+## Concrete decision and deferred acceptance
+
+Caroline can keep the mock-only feature off indefinitely, or separately authorize pursuing OpenAI's hosted plan-usage approval process for this exact app. The next evidence needed is an app-specific answer on hosted eligibility/registration and the supported inference/schema/usage contract. Do not submit an interest form, register OAuth, create/inject/store credentials, change access/settings, make live tests or spend under this work.
+
+#115 remains mocked, with no owner/global key or live-call/fallback path. #116 supplies design, fixtures and an inert Settings mock only. Independent security/design review, two-user isolation tests, exact-SHA CI and protected Preview evidence are still required; synthetic policy tests cannot certify OAuth, encryption, shared-state concurrency or a production server. #111/#112 remain frozen; #55 stays paused; #38's existing prep/Cook behavior and local MCP/CLI are unchanged.
