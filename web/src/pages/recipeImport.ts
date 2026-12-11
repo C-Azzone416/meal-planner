@@ -80,6 +80,7 @@ export function mergeExtraction(current: RecipeFormValues, data: ExtractedRecipe
   scalar('Servings', 'servings', data.servings === null ? null : fmt(data.servings))
   scalar('Active minutes', 'activeMinutes', data.activeMinutes === null ? null : fmt(data.activeMinutes))
   scalar('Total minutes', 'totalMinutes', data.totalMinutes === null ? null : fmt(data.totalMinutes))
+  if (data.activeMinutes !== null && data.totalMinutes !== null && data.totalMinutes < data.activeMinutes) s.missing.push('Review times: the source total is shorter than its hands-on time. Check both before saving.')
 
   if (data.ingredients.length > 0) {
     if (current.ingredients.every(blankIngredient)) {

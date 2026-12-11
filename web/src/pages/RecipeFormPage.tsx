@@ -115,13 +115,14 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
   const [initialJson] = useState(() => JSON.stringify(initial))
   const [values, setValues] = useState<RecipeFormValues>(initial)
   const [submitted, setSubmitted] = useState(false)
+  const [pasteDirty, setPasteDirty] = useState(false)
   const bypass = useRef(false)
   const pendingFocus = useRef<string | null>(null)
 
   const valuesRef = useRef(values)
   useLayoutEffect(() => { valuesRef.current = values }, [values])
 
-  const dirty = JSON.stringify(values) !== initialJson
+  const dirty = pasteDirty || JSON.stringify(values) !== initialJson
   const errors = useMemo(() => (submitted ? validate(values) : []), [submitted, values])
   const errorFor = useMemo(() => new Map(errors.map((error) => [error.field, error.message])), [errors])
 
@@ -258,7 +259,7 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
           <ul>{errors.map((item) => <li key={item.field}><button type="button" className="rx-link-button" onClick={() => document.getElementById(item.field)?.focus()}>{item.message}</button></li>)}</ul>
         </div>}
 
-        {!recipe && <RecipePaste getValues={() => valuesRef.current} setValues={setValues} disabled={saving || createAttempt !== null || conflict} />}
+        {!recipe && <RecipePaste getValues={() => valuesRef.current} setValues={setValues} onDirtyChange={setPasteDirty} disabled={saving || createAttempt !== null || conflict} />}
 
         <fieldset className="rx-section" disabled={saving || createAttempt !== null || conflict}>
           <legend>Basics</legend>

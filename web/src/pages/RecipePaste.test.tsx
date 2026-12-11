@@ -127,6 +127,22 @@ test('replacing the provider aborts its pending fill and allows a fresh request'
   expect(val(/^Title/)).toBe('New provider result')
 })
 
+test('keyboard focus stays on Fill while busy and after the review arrives', async () => {
+  const d = deferred(); setup(() => d.promise); paste()
+  const button = screen.getByRole('button', { name: 'Fill recipe form' })
+  button.focus(); fireEvent.click(button)
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(button)
+  await act(async () => { d.resolve(ok()) })
+  expect(document.activeElement).toBe(button)
+})
+
+test('unsaved pasted text uses the existing discard confirmation', () => {
+  setup(async () => ok()); paste('Unsaved source')
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('heading', { name: 'Discard changes?' })).toBeTruthy()
+})
+
 test('review preserves skipped source wording and never labels a populated quantity blank', () => {
   const data = { ...good, ingredients: [{ name: 'flour', quantity: 2, unit: 'cup', note: 'sifted' }] }
   const added = mergeExtraction(emptyForm(), data)
@@ -140,6 +156,7 @@ test('review preserves skipped source wording and never labels a populated quant
   expect(kept.summary.notes).toContain(`Step 2 not added: ${JSON.stringify(good.steps[1])}`)
   expect(kept.values.ingredients).toBe(current.ingredients)
   expect(kept.values.cookTonight).toBe(current.cookTonight)
+  expect(mergeExtraction(emptyForm(), { ...data, activeMinutes: 30, totalMinutes: 10 }).summary.missing.join(' ')).toContain('source total is shorter')
 })
 
 test('failure, refusal, malformed and blank/oversize input keep text and fill nothing', async () => {

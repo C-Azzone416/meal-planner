@@ -127,4 +127,5 @@ button[aria-invalid='true'] { border-color: #8f2c1d; }
 .rx-paste textarea { width: 100%; border: 3px solid var(--ink); border-radius: 12px; padding: 8px 12px; background: #fff; font: inherit; }
 .rx-paste .inline-note h2 { margin: 0 0 6px; font-size: 18px; }
 .rx-paste .inline-note ul { margin: 4px 0 10px; padding-left: 20px; }
+.rx-paste button[aria-disabled="true"] { cursor: wait; opacity: .65; }
 @media (max-width: 900px) { .rx-paste .button-row .button { flex: 1 1 100%; } }

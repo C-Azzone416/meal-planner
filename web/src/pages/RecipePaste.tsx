@@ -5,7 +5,7 @@ import type { RecipeFormValues } from './recipeForm'
 type Phase = { name: 'idle' } | { name: 'loading' } | { name: 'error'; message: string } | { name: 'review'; summary: ReviewSummary }
 
 /** Optional "Paste a recipe" section of the NEW-recipe editor. Fills empty fields only; never saves. */
-export function RecipePaste({ getValues, setValues, disabled }: { getValues: () => RecipeFormValues; setValues: (values: RecipeFormValues) => void; disabled: boolean }) {
+export function RecipePaste({ getValues, setValues, disabled, onDirtyChange }: { getValues: () => RecipeFormValues; setValues: (values: RecipeFormValues) => void; disabled: boolean; onDirtyChange: (dirty: boolean) => void }) {
   const { extract, accountId } = useContext(RecipeExtractorContext)
   const accountRef = useRef(accountId)
   const extractorRef = useRef(extract)
@@ -21,7 +21,7 @@ export function RecipePaste({ getValues, setValues, disabled }: { getValues: () 
   }, [accountId, extract])
 
   const start = async () => {
-    if (controller.current) return // one request per explicit click
+    if (disabledRef.current || controller.current) return // one request per explicit click
     if (!text.trim()) return setPhase({ name: 'error', message: 'Paste some recipe text first.' })
     if (text.length > MAX_SOURCE_CHARS) return setPhase({ name: 'error', message: `That text is too long (limit ${MAX_SOURCE_CHARS} characters). Paste a shorter recipe; nothing was sent.` })
     const own = new AbortController()
@@ -53,11 +53,11 @@ export function RecipePaste({ getValues, setValues, disabled }: { getValues: () 
     <summary>Paste a recipe (optional)</summary>
     <div className="rx-field">
       <label htmlFor="paste-source">Recipe text</label>
-      <textarea id="paste-source" rows={8} value={text} onChange={(event) => setText(event.target.value)} aria-describedby="paste-hint" />
+      <textarea id="paste-source" rows={8} value={text} onChange={(event) => { setText(event.target.value); onDirtyChange(event.target.value.trim().length > 0) }} aria-describedby="paste-hint" />
       <p id="paste-hint" className="rx-hint">Only empty fields are filled; what you have typed is kept. Nothing is saved until you press Save recipe.</p>
     </div>
     <div className="button-row">
-      <button type="button" className="button button--green rx-button" disabled={disabled || loading} onClick={() => void start()}>{loading ? 'Filling…' : 'Fill recipe form'}</button>
+      <button type="button" className="button button--green rx-button" disabled={disabled} aria-disabled={loading || disabled} onClick={() => void start()}>{loading ? 'Filling…' : 'Fill recipe form'}</button>
       {loading && <button type="button" className="button button--paper rx-button" onClick={cancel}>Cancel fill</button>}
     </div>
     <div role="status" aria-live="polite">{loading ? <p className="rx-hint">Reading the pasted text…</p> : phase.name === 'review' ? <p className="rx-hint">Recipe fields are ready to review before saving.</p> : null}</div>
