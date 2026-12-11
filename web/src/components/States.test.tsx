@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { useState } from 'react'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { OfflineBanner } from './OfflineBanner'
 import { PageErrorBoundary } from './PageErrorBoundary'
 import { RouteFocus, focusPageHeading } from './RouteFocus'
@@ -155,6 +156,86 @@ describe('route focus', () => {
     const heading = await screen.findByRole('heading', { name: 'Page B' })
     await vi.waitFor(() => expect(document.activeElement).toBe(heading))
     expect(heading.getAttribute('tabindex')).toBe('-1')
+  })
+
+  describe('with controlled requestAnimationFrame', () => {
+    let frames: FrameRequestCallback[]
+    beforeEach(() => {
+      frames = []
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+      vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames[id - 1] = () => {} })
+    })
+    afterEach(() => vi.unstubAllGlobals())
+    const runFrames = () => act(() => { frames.splice(0).forEach((cb) => cb(0)) })
+
+    function Editor() {
+      const navigate = useNavigate()
+      const [value, setValue] = useState('0.1')
+      return (
+        <>
+          <button onClick={() => navigate('/edit')}>go</button>
+          <button onClick={() => navigate('/c')}>other</button>
+          <main>
+            <Routes>
+              <Route path="/" element={<h1>Home</h1>} />
+              <Route path="/c" element={<h1>Other</h1>} />
+              <Route path="/edit" element={<><h1>Edit</h1><input aria-label="Timer" value={value} onChange={(e) => setValue(e.target.value)} /></>} />
+            </Routes>
+          </main>
+          <RouteFocus />
+        </>
+      )
+    }
+
+    test('a field focused before the pending frame keeps focus and its cleared value', async () => {
+      render(<MemoryRouter initialEntries={['/']}><Editor /></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'go' }))
+      const input = (await screen.findByLabelText('Timer')) as HTMLInputElement
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: '' } })
+      runFrames()
+      expect(document.activeElement).toBe(input)
+      expect(input.value).toBe('')
+    })
+
+    test('focus already in a field when the frame runs is not stolen', async () => {
+      render(<MemoryRouter initialEntries={['/']}><Editor /></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'go' }))
+      const input = (await screen.findByLabelText('Timer')) as HTMLInputElement
+      input.focus()
+      runFrames()
+      expect(document.activeElement).toBe(input)
+    })
+
+    test('still focuses the heading when nothing else took focus', async () => {
+      render(<MemoryRouter initialEntries={['/']}><Editor /></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'go' }))
+      const heading = await screen.findByRole('heading', { name: 'Edit' })
+      expect(document.activeElement).not.toBe(heading)
+      runFrames()
+      expect(document.activeElement).toBe(heading)
+    })
+
+    test('a superseded navigation cancels its frame and the latest route heading wins', async () => {
+      render(<MemoryRouter initialEntries={['/']}><Editor /></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'go' }))
+      await screen.findByLabelText('Timer')
+      fireEvent.click(screen.getByRole('button', { name: 'other' }))
+      const heading = await screen.findByRole('heading', { name: 'Other' })
+      runFrames()
+      expect(document.activeElement).toBe(heading)
+    })
+
+    test('unmount removes the focus listener and cancels the pending frame', async () => {
+      const remove = vi.spyOn(document, 'removeEventListener')
+      const view = render(<MemoryRouter initialEntries={['/']}><Editor /></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'go' }))
+      await screen.findByRole('heading', { name: 'Edit' })
+      view.unmount()
+      expect(remove).toHaveBeenCalledWith('focusin', expect.any(Function), true)
+      runFrames()
+      expect(document.activeElement).toBe(document.body)
+    })
   })
 
   test('focusPageHeading reports whether a heading exists', () => {
