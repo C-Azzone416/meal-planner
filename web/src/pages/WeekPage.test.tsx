@@ -242,7 +242,7 @@ test('opens Cook for the requested night with scaled ingredients and display tim
   expect(screen.getByRole('heading', { name: 'Cook tonight' })).toBeTruthy()
   expect(screen.getByText('2½ lb')).toBeTruthy()
   expect(screen.getByText('1½ cups')).toBeTruthy()
-  expect(screen.getByText('Timer 9:00')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Step timer 9:00' })).toBeTruthy()
 })
 
 test('rounds scaled cans to the nearest whole amount and displays long timers in hours', () => {
@@ -252,7 +252,7 @@ test('rounds scaled cans to the nearest whole amount and displays long timers in
   fireEvent.click(screen.getByRole('link', { name: 'Cook tonight →', description: 'Wednesday' }))
 
   expect(screen.getByText('2 cans')).toBeTruthy()
-  expect(screen.getByText('Timer 6:00:00')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Step timer 6:00:00' })).toBeTruthy()
 })
 
 test('checks and advances Cook steps and preserves separate checklists when switching nights', () => {
