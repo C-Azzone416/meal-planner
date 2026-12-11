@@ -38,6 +38,7 @@ async function reachCook(page: Page): Promise<string> {
 
 test('real editor → week → Cook: timer Start, countdown, completion, resume after background', async ({ page, context }, info) => {
   const day = await reachCook(page)
+  await page.getByRole('button', { name: day, exact: true }).click() // the Cook link shows on the selected night
   await page.getByRole('link', { name: 'Cook tonight →', description: new RegExp(day) }).click()
   await expect(page.getByRole('heading', { name: 'Synthetic timer soup' })).toBeVisible()
   await page.screenshot({ path: info.outputPath('cook-before-start.png') })
