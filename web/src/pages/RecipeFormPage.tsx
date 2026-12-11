@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { FridgePanel, PaperTitle, PreviewNotice } from '../components/FridgePanel'
@@ -8,6 +8,7 @@ import { RecipeAPIError } from '../recipes/api'
 import { usePlanner } from '../planner/store'
 import { AISLES, DAY_NAMES, type DeepReadonly, type Recipe } from '../planner/types'
 import '../styles/recipes.css'
+import { RecipePaste } from './RecipePaste'
 import { RecipeNotFound } from './RecipeDetailPage'
 import { recipePath } from './recipePath'
 import {
@@ -114,10 +115,14 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
   const [initialJson] = useState(() => JSON.stringify(initial))
   const [values, setValues] = useState<RecipeFormValues>(initial)
   const [submitted, setSubmitted] = useState(false)
+  const [pasteDirty, setPasteDirty] = useState(false)
   const bypass = useRef(false)
   const pendingFocus = useRef<string | null>(null)
 
-  const dirty = JSON.stringify(values) !== initialJson
+  const valuesRef = useRef(values)
+  useLayoutEffect(() => { valuesRef.current = values }, [values])
+
+  const dirty = pasteDirty || JSON.stringify(values) !== initialJson
   const errors = useMemo(() => (submitted ? validate(values) : []), [submitted, values])
   const errorFor = useMemo(() => new Map(errors.map((error) => [error.field, error.message])), [errors])
 
@@ -253,6 +258,8 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
           <h2>{errors.length === 1 ? '1 problem to fix before saving' : `${errors.length} problems to fix before saving`}</h2>
           <ul>{errors.map((item) => <li key={item.field}><button type="button" className="rx-link-button" onClick={() => document.getElementById(item.field)?.focus()}>{item.message}</button></li>)}</ul>
         </div>}
+
+        {!recipe && <RecipePaste getValues={() => valuesRef.current} setValues={setValues} onDirtyChange={setPasteDirty} disabled={saving || createAttempt !== null || conflict} />}
 
         <fieldset className="rx-section" disabled={saving || createAttempt !== null || conflict}>
           <legend>Basics</legend>
