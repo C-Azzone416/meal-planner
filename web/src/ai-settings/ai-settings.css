@@ -1,0 +1,4 @@
+.ai-switch { display: flex; align-items: center; gap: 0.75rem; min-height: 44px; }
+.ai-switch input { width: 24px; height: 24px; margin: 10px; }
+.ai-actions { gap: 0.75rem; margin-block: 0.5rem; }
+.ai-actions .button, .ai-actions .chip { min-height: 44px; min-width: 44px; }

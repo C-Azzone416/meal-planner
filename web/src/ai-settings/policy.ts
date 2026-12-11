@@ -1,31 +1,35 @@
 // SYNTHETIC POLICY MODEL for Settings -> AI recipe import (#116).
 // Mock proof only: pure in-memory logic with fake handles. It is NOT OAuth, crypto, or shared storage and
-// proves nothing about production security. See docs/ai-recipe-threat-model.md for what must be re-verified server-side.
+// proves nothing about production security.
+// SIMULATION: AppSession (incl. verifiedAt/expiresAt) is a TRUSTED INPUT standing in for a server-verified session; no JWT or
+// signature is validated here. Provider identity in Callback, and state/nonce/PKCE (fakeChallenge), are likewise fake stand-ins. See docs/ai-recipe-threat-model.md for what must be re-verified server-side.
 
 export interface Identity { issuer: string; subject: string } // opaque verified IDs; never an email
-export interface AppSession { id: string; app: Identity; verifiedAt: number } // verified Meal Planner session
+export interface AppSession { id: string; app: Identity; verifiedAt: number; expiresAt: number } // SIMULATED verified session (epoch ms)
 export type ProviderStatus = 'not-connected' | 'not-eligible' | 'reconnect' | 'ready'
 
 export const RECENT_MS = 5 * 60_000
 export const TXN_TTL_MS = 10 * 60_000
-const key = (i: Identity) => `${i.issuer}\u0000${i.subject}`
+const key = (i: Identity) => JSON.stringify([i.issuer, i.subject]) // unambiguous tuple encoding; no delimiter aliasing
 
 export interface Txn { state: string; nonce: string; pkceChallenge: string; sessionId: string; app: Identity; expiresAt: number }
 export interface Callback { state: string; nonce: string; pkceVerifier: string; provider: Identity; maskedLabel?: string }
 export type LinkResult = { ok: true } | { ok: false; reason: LinkReject }
 export type LinkReject = 'stale-session' | 'unknown-or-replayed-state' | 'expired' | 'session-mismatch' | 'account-mismatch'
   | 'nonce-mismatch' | 'pkce-mismatch' | 'already-linked' | 'provider-linked-elsewhere'
-export type DenyReason = 'no-session' | 'stale-session' | 'off' | 'not-connected' | 'disconnected' | 'revoked' | 'ineligible'
+export type DenyReason = 'no-session' | 'stale-session' | 'session-expired' | 'off' | 'not-connected' | 'disconnected' | 'revoked' | 'ineligible'
   | 'wrong-environment' | 'kill-switch' | 'quota-exhausted'
 export type Decision = { allow: true; handle: string } | { allow: false; reason: DenyReason }
 
 interface Link { provider: Identity; maskedLabel?: string; handle: string; revoked: boolean }
 export interface Controls { environment: string; killSwitch: boolean; eligible: boolean; quota: number }
+export type ControlsSnapshot = Readonly<Controls>
 
 // Fake S256: not a hash, a stand-in so tests can show verifier/challenge binding.
 export const fakeChallenge = (verifier: string) => `s256:${verifier}`
 
-export function createBroker(controls: Controls, now: () => number) {
+export function createBroker(initial: Controls, now: () => number) {
+  const controls: Controls = { ...initial } // private copy: callers cannot mutate it behind setEligible
   const links = new Map<string, Link>() // app identity key -> link (one per app account)
   const providerOwners = new Map<string, string>() // provider identity key -> app identity key
   const txns = new Map<string, Txn>()
@@ -34,10 +38,14 @@ export function createBroker(controls: Controls, now: () => number) {
   let providerCalls = 0
   let seq = 0
 
-  const fresh = (s: AppSession) => now() - s.verifiedAt <= RECENT_MS
+  const finite = (s: AppSession) => Number.isFinite(s.verifiedAt) && Number.isFinite(s.expiresAt) && s.verifiedAt <= now()
+  const fresh = (s: AppSession) => finite(s) && now() - s.verifiedAt <= RECENT_MS && now() < s.expiresAt // LINKING: recent re-verification
+  const valid = (s: AppSession) => finite(s) && now() < s.expiresAt // REQUESTS: verified and unexpired, no forced re-login
 
   return {
-    controls,
+    get controls(): ControlsSnapshot { return { ...controls } }, // read-only snapshot
+    // Mock operator control. Eligibility loss clears every opt-in, so false -> true can never revive one.
+    setEligible(eligible: boolean) { if (!eligible) optIn.clear(); controls.eligible = eligible },
     get providerCalls() { return providerCalls },
     start(session: AppSession, pkceVerifier: string, nonce: string): Txn | { reason: 'stale-session' } {
       if (!fresh(session)) return { reason: 'stale-session' }
@@ -63,7 +71,13 @@ export function createBroker(controls: Controls, now: () => number) {
       providerOwners.set(key(cb.provider), key(t.app))
       return { ok: true }
     },
-    setEnabled(session: AppSession, on: boolean) { if (on) optIn.add(key(session.app)); else optIn.delete(key(session.app)) },
+    // Opt-in needs a valid session, eligibility and a live (linked, not revoked) grant; otherwise it is ignored (returns false).
+    setEnabled(session: AppSession, on: boolean): boolean {
+      const k = key(session.app); const l = links.get(k)
+      if (!on) { optIn.delete(k); return true }
+      if (!valid(session) || !controls.eligible || !l || l.revoked) return false
+      optIn.add(k); return true
+    },
     disconnect(session: AppSession) {
       const l = links.get(key(session.app))
       if (l) providerOwners.delete(key(l.provider))
@@ -76,7 +90,7 @@ export function createBroker(controls: Controls, now: () => number) {
     // Credential is chosen ONLY from the verified session's own app identity; the request has no owner/provider field.
     authorize(session: AppSession | null): Decision {
       if (!session) return { allow: false, reason: 'no-session' }
-      if (!fresh(session)) return { allow: false, reason: 'stale-session' }
+      if (!valid(session)) return { allow: false, reason: 'session-expired' }
       const k = key(session.app)
       if (controls.environment !== 'synthetic-test') return { allow: false, reason: 'wrong-environment' }
       if (controls.killSwitch) return { allow: false, reason: 'kill-switch' }

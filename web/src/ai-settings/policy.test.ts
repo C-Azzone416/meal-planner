@@ -4,7 +4,9 @@ import { createBroker, deriveStatus, maskEmail, RECENT_MS, TXN_TTL_MS, type AppS
 let t = 1_000_000
 const now = () => t
 const ctl = (o: Partial<Controls> = {}): Controls => ({ environment: 'synthetic-test', killSwitch: false, eligible: true, quota: 2, ...o })
-const sess = (id: string, sub: string, at = t): AppSession => ({ id, app: { issuer: 'mp', subject: sub }, verifiedAt: at })
+const HOUR = 60 * 60_000
+// SIMULATION: sessions are trusted synthetic inputs; nothing here validates a real JWT or signature.
+const sess = (id: string, sub: string, at = t, exp = at + HOUR, issuer = 'mp'): AppSession => ({ id, app: { issuer, subject: sub }, verifiedAt: at, expiresAt: exp })
 const prov = (sub: string) => ({ issuer: 'oa', subject: sub })
 type Broker = ReturnType<typeof createBroker>
 function link(b: Broker, s: AppSession, p: string, over: Partial<Callback> = {}) {
@@ -15,13 +17,13 @@ function link(b: Broker, s: AppSession, p: string, over: Partial<Callback> = {})
 const ready = (b: Broker, s: AppSession, p: string) => { expect(link(b, s, p)).toEqual({ ok: true }); b.setEnabled(s, true) }
 
 describe('linking', () => {
-  it('different OpenAI email/subject links to the signed-in account; identifiers not email select it', () => {
+  it('SIMULATION: linking is selected by the app session identifiers, not by any email (no OAuth proof is exercised)', () => {
     const b = createBroker(ctl(), now); const a = sess('s1', 'A')
     ready(b, a, 'oa-1')
     expect(b.status(a.app)).toBe('ready')
     expect(b.maskedLabel(a.app)).toBe('s•••@example.test')
   })
-  it('same email gives nothing: other users stay unlinked and denied', () => {
+  it('SIMULATION: an identical masked label on another account grants nothing; only the other account\'s own ids would', () => {
     const b = createBroker(ctl(), now); ready(b, sess('s1', 'A'), 'oa-1')
     const other = sess('s2', 'B'); b.setEnabled(other, true)
     expect(b.status(other.app)).toBe('not-connected')
@@ -29,7 +31,18 @@ describe('linking', () => {
   })
   it('requires a recent verified session', () => {
     const b = createBroker(ctl(), now)
-    expect(b.start(sess('s1', 'A', t - RECENT_MS - 1), 'v', 'n')).toEqual({ reason: 'stale-session' })
+    expect(b.start(sess('s1', 'A', t - RECENT_MS - 1, t + HOUR), 'v', 'n')).toEqual({ reason: 'stale-session' })
+    for (const bad of [sess('s1', 'A', t + 1), sess('s1', 'A', NaN), sess('s1', 'A', t, NaN), sess('s1', 'A', t - 1, t)])
+      expect(b.start(bad, 'v', 'n')).toEqual({ reason: 'stale-session' }) // future, non-finite, expired
+  })
+  it('identity keys are unambiguous: NUL-containing ids do not alias', () => {
+    const b = createBroker(ctl(), now)
+    const x: AppSession = { ...sess('s1', 'A'), app: { issuer: 'a', subject: 'b\u0000c' } }
+    const y: AppSession = { ...sess('s2', 'A'), app: { issuer: 'a\u0000b', subject: 'c' } }
+    expect(link(b, x, 'p1')).toEqual({ ok: true })
+    expect(b.status(y.app)).toBe('not-connected')
+    expect(link(b, y, 'p2')).toEqual({ ok: true })
+    expect(b.status(x.app)).toBe('ready')
   })
   it('rejects account switch, session mismatch, bad nonce/pkce, replay and expiry', () => {
     const b = createBroker(ctl(), now); const a = sess('s1', 'A')
@@ -91,8 +104,12 @@ describe('authorize denies with zero provider calls', () => {
   it('missing or stale session', () => {
     const b = createBroker(ctl(), now); const a = sess('s1', 'A'); ready(b, a, 'p1')
     expect(b.authorize(null)).toEqual({ allow: false, reason: 'no-session' })
-    expect(b.authorize(sess('s1', 'A', t - RECENT_MS - 1))).toEqual({ allow: false, reason: 'stale-session' })
+    expect(b.authorize(sess('s1', 'A', t, t))).toEqual({ allow: false, reason: 'session-expired' })
+    expect(b.authorize(sess('s1', 'A', t + 1))).toEqual({ allow: false, reason: 'session-expired' }) // future verifiedAt
+    expect(b.authorize(sess('s1', 'A', NaN))).toEqual({ allow: false, reason: 'session-expired' })
     expect(b.providerCalls).toBe(0)
+    // requests need only a valid unexpired session, not a recent one: no forced re-login every 5 minutes
+    expect(b.authorize(sess('s1', 'A', t - 30 * 60_000)).allow).toBe(true)
   })
   it('revoked grant reads as Reconnect; derived statuses', () => {
     const b = createBroker(ctl(), now); const a = sess('s1', 'A'); ready(b, a, 'p1'); b.revoke(a.app)
@@ -101,8 +118,39 @@ describe('authorize denies with zero provider calls', () => {
   })
 })
 
+describe('opt-in lifecycle and operator control', () => {
+  it('opt-in before a link is ignored and cannot auto-enable a later grant', () => {
+    const b = createBroker(ctl(), now); const a = sess('s1', 'A')
+    expect(b.setEnabled(a, true)).toBe(false)
+    expect(link(b, a, 'p1')).toEqual({ ok: true })
+    expect(b.authorize(a)).toEqual({ allow: false, reason: 'off' })
+    b.revoke(a.app)
+    expect(b.setEnabled(a, true)).toBe(false) // revoked grant cannot be opted into
+  })
+  it('eligibility false -> true never revives opt-in; renewed explicit opt-in is required', () => {
+    const b = createBroker(ctl(), now); const a = sess('s1', 'A'); ready(b, a, 'p1')
+    b.setEligible(false)
+    expect(b.authorize(a)).toEqual({ allow: false, reason: 'ineligible' })
+    expect(b.setEnabled(a, true)).toBe(false) // cannot opt in while ineligible
+    b.setEligible(true)
+    expect(b.authorize(a)).toEqual({ allow: false, reason: 'off' })
+    expect(b.providerCalls).toBe(0)
+    expect(b.setEnabled(a, true)).toBe(true)
+    expect(b.authorize(a).allow).toBe(true)
+  })
+  it('controls are a read-only snapshot; quota survives disconnect and reconnect', () => {
+    const b = createBroker(ctl({ quota: 1 }), now); const a = sess('s1', 'A'); ready(b, a, 'p1')
+    ;(b.controls as { eligible: boolean }).eligible = false // mutating the snapshot changes nothing
+    expect(b.controls.eligible).toBe(true)
+    expect(b.authorize(a).allow).toBe(true)
+    b.disconnect(a); ready(b, a, 'p1')
+    expect(b.authorize(a)).toEqual({ allow: false, reason: 'quota-exhausted' })
+  })
+})
+
+// NOTE: these use a single synchronous in-memory Map; Promise.all here shows per-call handle selection, NOT shared-store concurrency.
 describe('two-user isolation', () => {
-  it('each user gets only their own handle, concurrently, even if the request carries another owner', async () => {
+  it('each user gets only their own handle across interleaved calls, even if the request carries another owner', async () => {
     const b = createBroker(ctl({ quota: 50 }), now); const a = sess('s1', 'A'); const c = sess('s2', 'B')
     ready(b, a, 'p1'); ready(b, c, 'p2')
     const ha = (b.authorize(a) as { handle: string }).handle, hc = (b.authorize(c) as { handle: string }).handle
