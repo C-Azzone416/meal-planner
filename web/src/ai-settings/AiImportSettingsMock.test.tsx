@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { AiImportSettingsMock } from './AiImportSettingsMock'
+
+afterEach(cleanup)
+const status = () => screen.getByTestId('ai-status').textContent
+
+describe('AiImportSettingsMock', () => {
+  it('shipped default: Off, Not eligible, Connect and Disconnect disabled with a reason', () => {
+    render(<AiImportSettingsMock />)
+    expect(status()).toBe('Not eligible')
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    expect(screen.getByRole('switch')).toBeDisabled()
+    const connect = screen.getByRole('button', { name: 'Connect OpenAI' })
+    expect(connect).toBeDisabled()
+    expect(connect).toHaveAccessibleDescription(/not eligible yet/i)
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeDisabled()
+    expect(screen.queryByText(/synthetic demo/i)).toBeNull()
+    expect(screen.getByText(/only the recipe text you submit/i)).toBeTruthy()
+  })
+  it('synthetic demo walks Not eligible → Not connected → Ready → Reconnect → disconnect, labelled honestly', () => {
+    render(<AiImportSettingsMock syntheticDemo />)
+    expect(screen.getByRole('note').textContent).toMatch(/not an approved live capability/i)
+    fireEvent.click(screen.getByText('Demo: make eligible'))
+    expect(status()).toBe('Not connected')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect OpenAI' }))
+    expect(status()).toBe('Ready')
+    expect(screen.getByText(/connected as c•••@example\.test/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByRole('switch')).toBeChecked()
+    fireEvent.click(screen.getByText('Demo: revoke grant'))
+    expect(status()).toBe('Reconnect')
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+    expect(status()).toBe('Not connected')
+    expect(screen.getByRole('switch')).not.toBeChecked()
+  })
+})
