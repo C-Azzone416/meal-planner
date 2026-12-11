@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { RecipeExtractorContext, type RecipeExtractor } from '../pages/recipeImport'
 
@@ -26,7 +26,8 @@ export function recipeExtractor(getToken: (accountId: string) => Promise<string 
 export function RecipeExtractionProvider({ accountId, children }: { accountId: string; children: ReactNode }) {
   const { getAccessToken, expireSession } = useAuth()
   const current = useRef(accountId)
-  useEffect(() => { current.current = accountId; return () => { current.current = '' } }, [accountId])
+  // Layout effect: the identity ref flips at commit, before any passive cleanup can let a late old-account 401 through.
+  useLayoutEffect(() => { current.current = accountId; return () => { current.current = '' } }, [accountId])
   // isCurrent is only called during asynchronous requests, never during render.
   // eslint-disable-next-line react-hooks/refs
   const extract = useMemo(() => recipeExtractor(getAccessToken, expireSession, (id) => current.current === id), [getAccessToken, expireSession])

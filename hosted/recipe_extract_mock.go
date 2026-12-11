@@ -156,7 +156,7 @@ func recipeExtractHandler(getenv func(string) string, extract recipeExtractor, t
 			return
 		}
 		body, err := json.Marshal(out.res)
-		if out.err != nil || err != nil || len(body) > maxRecipeExtractOutputBytes || !out.res.Mock {
+		if out.err != nil || err != nil || len(body) > maxRecipeExtractOutputBytes || !out.res.Mock || (!out.res.Refusal && out.res.Recipe == nil) {
 			fail(http.StatusBadGateway, "extraction_failed")
 			return
 		}
