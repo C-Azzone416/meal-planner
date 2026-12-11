@@ -8,6 +8,7 @@ import { RecipeAPIError } from '../recipes/api'
 import { usePlanner } from '../planner/store'
 import { AISLES, DAY_NAMES, type DeepReadonly, type Recipe } from '../planner/types'
 import '../styles/recipes.css'
+import { RecipePaste } from './RecipePaste'
 import { RecipeNotFound } from './RecipeDetailPage'
 import { recipePath } from './recipePath'
 import {
@@ -116,6 +117,9 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
   const [submitted, setSubmitted] = useState(false)
   const bypass = useRef(false)
   const pendingFocus = useRef<string | null>(null)
+
+  const valuesRef = useRef(values)
+  valuesRef.current = values
 
   const dirty = JSON.stringify(values) !== initialJson
   const errors = useMemo(() => (submitted ? validate(values) : []), [submitted, values])
@@ -253,6 +257,8 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
           <h2>{errors.length === 1 ? '1 problem to fix before saving' : `${errors.length} problems to fix before saving`}</h2>
           <ul>{errors.map((item) => <li key={item.field}><button type="button" className="rx-link-button" onClick={() => document.getElementById(item.field)?.focus()}>{item.message}</button></li>)}</ul>
         </div>}
+
+        {!recipe && <RecipePaste getValues={() => valuesRef.current} setValues={setValues} disabled={saving || createAttempt !== null || conflict} />}
 
         <fieldset className="rx-section" disabled={saving || createAttempt !== null || conflict}>
           <legend>Basics</legend>
