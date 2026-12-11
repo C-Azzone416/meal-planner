@@ -12,6 +12,13 @@ async function mockRecipes(page: Page) {
       records.push(record)
       return route.fulfill({ status: 201, json: record })
     }
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON()
+      const record = records[0] as { revision: number; content: unknown }
+      record.content = body.content
+      record.revision += 1
+      return route.fulfill({ json: record })
+    }
     return route.fulfill({ json: { recipes: records, nextCursor: null } })
   })
 }
@@ -59,4 +66,40 @@ test('real editor → week → Cook: timer Start, countdown, completion, resume 
   await page.bringToFront(); await other.close()
   await expect(page.getByText('Time’s up')).toBeVisible({ timeout: 5000 })
   await page.screenshot({ path: info.outputPath('cook-complete.png') })
+})
+
+// Real RecipeForm edit → save (mocked PUT) → back to Cook, entirely through in-app navigation.
+async function editTimer(page: Page, minutes: string) {
+  await page.locator('a[href="/recipes"]:visible').first().click() // desktop or mobile nav
+  await page.getByRole('link', { name: /Synthetic timer soup/ }).first().click()
+  await page.getByRole('link', { name: 'Edit' }).click()
+  await page.locator('input[id$="-timerMinutes"]').fill(minutes)
+  await page.locator('form button[type="submit"]').click()
+  await expect(page.getByRole('heading', { name: 'Synthetic timer soup' })).toBeVisible()
+}
+
+async function openCook(page: Page, day: string) {
+  await page.locator('a[href="/week"]:visible').first().click()
+  await page.getByRole('button', { name: day, exact: true }).click()
+  await page.getByRole('link', { name: 'Cook tonight →', description: new RegExp(day) }).click()
+  await expect(page.getByRole('heading', { name: 'Synthetic timer soup' })).toBeVisible()
+}
+
+test('real RecipeForm edit/remove/restore resets the timer: 6s → removed → restored 6s is fresh Ready', async ({ page }) => {
+  const day = await reachCook(page)
+  await openCook(page, day)
+  await page.getByRole('button', { name: 'Start' }).click()
+  await expect(page.getByTestId('timer-display')).not.toHaveText('0:06')
+  await editTimer(page, '') // remove the timer
+  await openCook(page, day)
+  await expect(page.getByTestId('timer-display')).toHaveCount(0)
+  await editTimer(page, '0.1') // restore 6s
+  await openCook(page, day)
+  await expect(page.getByTestId('timer-display')).toHaveText('0:06')
+  await expect(page.getByText('Ready')).toBeVisible()
+  await editTimer(page, '0.15') // 9s while off the Cook page, then back to 6s
+  await editTimer(page, '0.1')
+  await openCook(page, day)
+  await expect(page.getByTestId('timer-display')).toHaveText('0:06')
+  await expect(page.getByText('Ready')).toBeVisible()
 })
