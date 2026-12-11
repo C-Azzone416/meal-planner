@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { FridgePanel, PreviewNotice } from '../components/FridgePanel'
 import { StateCard } from '../components/StateCard'
@@ -56,7 +56,7 @@ export function CookPage() {
   const isFallback = requestedDay === null && night.day !== today
   const dinnerKey = `${night.day}:${recipe.id}`
   const completed = completedSteps?.get(dinnerKey)
-  const phases = [
+  const phases: { id: string; title: string; empty: string; steps: { id: string; text: string; detail: ReactNode; timerSeconds: number | null }[] }[] = [
     {
       id: 'prep-tonight',
       title: 'Prep tonight',
@@ -137,7 +137,7 @@ export function CookPage() {
                           </span>
                         </label>
                         {step.timerSeconds !== null && Number.isFinite(step.timerSeconds) && step.timerSeconds > 0 && (
-                          <StepTimer scope={cookProgressScope} timerKey={`${dinnerKey}:${step.id}`} seconds={step.timerSeconds} />
+                          <StepTimer scope={cookProgressScope} timerKey={JSON.stringify([night.day, recipe.id, step.id])} seconds={step.timerSeconds} />
                         )}
                       </li>
                     ))}

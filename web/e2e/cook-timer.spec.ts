@@ -16,7 +16,7 @@ async function mockRecipes(page: Page) {
   })
 }
 
-async function reachCook(page: Page) {
+async function reachCook(page: Page): Promise<string> {
   await mockRecipes(page)
   await page.goto('/e2e/cook-timer.html')
   await page.getByLabel('Title').fill('Synthetic timer soup')
@@ -24,17 +24,22 @@ async function reachCook(page: Page) {
   await page.getByLabel('Total minutes').fill('10')
   await page.getByLabel('Servings').fill('2')
   await page.getByLabel('Name', { exact: false }).first().fill('Water')
-  await page.locator('#add-cookTonight').click()
-  await page.getByLabel('Step', { exact: false }).last().fill('Boil briefly')
+  await page.locator('input[id^="cook-"][id$="-text"]').fill('Boil briefly')
   await page.getByLabel('Timer (minutes)').fill('0.1') // 6 seconds
   await page.getByRole('button', { name: /^(Save|Add recipe|Create)/ }).click()
-  await page.getByRole('button', { name: /^Add to week/ }).click()
-  await page.goto('/week').catch(() => {})
+  const add = page.getByRole('button', { name: /^Add to week · / })
+  const day = (await add.textContent())!.split('· ')[1].trim()
+  await add.click()
+  // In-app navigation only: a full page load would drop the synthetic fixture session.
+  await page.getByRole('link', { name: day, exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+  return day
 }
 
 test('real editor → week → Cook: timer Start, countdown, completion, resume after background', async ({ page, context }, info) => {
-  await reachCook(page)
-  await page.getByRole('link', { name: /Cook tonight →/ }).first().click()
+  const day = await reachCook(page)
+  await page.getByRole('link', { name: 'Cook tonight →', description: new RegExp(day) }).click()
+  await expect(page.getByRole('heading', { name: 'Synthetic timer soup' })).toBeVisible()
   await page.screenshot({ path: info.outputPath('cook-before-start.png') })
   const start = page.getByRole('button', { name: 'Start' })
   if (await start.count() === 0) {
