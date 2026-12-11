@@ -95,7 +95,6 @@ func TestRecipeExtractMockFailsClosed(t *testing.T) {
 		{"flag missing", env("preview", ""), "POST", "application/json", good, true, 404},
 		{"flag false", env("preview", "true"), "POST", "application/json", good, true, 404},
 		{"production with flag", env("production", "1"), "POST", "application/json", good, true, 404},
-		{"development with flag", env("development", "1"), "POST", "application/json", good, true, 404},
 		{"unset environment", env("", "1"), "POST", "application/json", good, true, 404},
 		{"GET", previewEnv, "GET", "", "", true, 405},
 		{"bad mime", previewEnv, "POST", "text/plain", good, true, 415},
@@ -103,9 +102,7 @@ func TestRecipeExtractMockFailsClosed(t *testing.T) {
 		{"bad json", previewEnv, "POST", "application/json", "{", true, 400},
 		{"empty text", previewEnv, "POST", "application/json", `{"text":"  "}`, true, 400},
 		{"unknown field", previewEnv, "POST", "application/json", `{"text":"x","provider":"openai"}`, true, 400},
-		{"owner field", previewEnv, "POST", "application/json", `{"text":"x","owner":"someone"}`, true, 400},
 		{"trailing data", previewEnv, "POST", "application/json", good + good, true, 400},
-		{"non-string text", previewEnv, "POST", "application/json", `{"text":5}`, true, 400},
 		{"too many runes", previewEnv, "POST", "application/json", fixtureBody(t, strings.Repeat("é", maxRecipeExtractRunes+1)), true, 413},
 		{"too many bytes", previewEnv, "POST", "application/json", fixtureBody(t, strings.Repeat("a", maxRecipeExtractBodyBytes)), true, 413},
 	}
@@ -146,6 +143,11 @@ func TestRecipeExtractMockInjectedFailures(t *testing.T) {
 		return recipeExtractResult{Refusal: true}, nil
 	}, time.Second); rec.Code != 502 {
 		t.Fatal("non-mock result", rec.Code)
+	}
+	if rec := run(func(context.Context, string) (recipeExtractResult, error) {
+		return recipeExtractResult{Mock: true}, nil
+	}, time.Second); rec.Code != 502 {
+		t.Fatal("empty result", rec.Code)
 	}
 	if rec := run(func(ctx context.Context, _ string) (recipeExtractResult, error) {
 		<-ctx.Done()

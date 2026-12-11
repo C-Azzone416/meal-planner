@@ -1,5 +1,12 @@
+// @vitest-environment jsdom
+import { render } from '@testing-library/react'
+import { useContext } from 'react'
 import { expect, test, vi } from 'vitest'
-import { recipeExtractor } from './RecipeExtraction'
+import { useAuth } from '../auth/AuthProvider'
+import { RecipeExtractorContext, type RecipeExtractor } from '../pages/recipeImport'
+import { recipeExtractor, RecipeExtractionProvider } from './RecipeExtraction'
+
+vi.mock('../auth/AuthProvider', () => ({ useAuth: vi.fn() }))
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const ctx = (accountId = 'a1', signal = new AbortController().signal) => ({ signal, accountId })
@@ -49,4 +56,28 @@ test('a late 401 after an account switch or abort does not expire the new sessio
   const aborted = recipeExtractor(async () => 't', expire, () => true, vi.fn<typeof fetch>().mockImplementation(async () => { controller.abort(); return json({}, 401) }))('x', ctx('a1', controller.signal))
   await expect(aborted).rejects.toThrow('stale')
   expect(expire).not.toHaveBeenCalled()
+})
+
+test('the provider guards the account boundary: a late 401 after an account switch or unmount does not expire the session', async () => {
+  const expire = vi.fn()
+  let resolve!: (r: Response) => void
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise((done) => { resolve = done })))
+  vi.mocked(useAuth).mockReturnValue({ getAccessToken: async () => 't', expireSession: expire } as unknown as ReturnType<typeof useAuth>)
+  let extract!: RecipeExtractor
+  const Probe = () => { extract = useContext(RecipeExtractorContext).extract; return null }
+  const view = render(<RecipeExtractionProvider accountId="a1"><Probe /></RecipeExtractionProvider>)
+  const first = extract('x', { signal: new AbortController().signal, accountId: 'a1' })
+  const firstResult = expect(first).rejects.toThrow('stale')
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  view.rerender(<RecipeExtractionProvider accountId="b2"><Probe /></RecipeExtractionProvider>)
+  resolve(json({}, 401))
+  await firstResult
+  const second = extract('x', { signal: new AbortController().signal, accountId: 'b2' })
+  const secondResult = expect(second).rejects.toThrow('stale')
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  view.unmount()
+  resolve(json({}, 401))
+  await secondResult
+  expect(expire).not.toHaveBeenCalled()
+  vi.unstubAllGlobals()
 })
