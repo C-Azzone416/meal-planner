@@ -103,6 +103,8 @@ func TestRecipeExtractMockFailsClosed(t *testing.T) {
 		{"empty text", previewEnv, "POST", "application/json", `{"text":"  "}`, true, 400},
 		{"unknown field", previewEnv, "POST", "application/json", `{"text":"x","provider":"openai"}`, true, 400},
 		{"trailing data", previewEnv, "POST", "application/json", good + good, true, 400},
+		{"trailing brace", previewEnv, "POST", "application/json", good + "}", true, 400},
+		{"trailing bracket", previewEnv, "POST", "application/json", good + "]", true, 400},
 		{"too many runes", previewEnv, "POST", "application/json", fixtureBody(t, strings.Repeat("é", maxRecipeExtractRunes+1)), true, 413},
 		{"too many bytes", previewEnv, "POST", "application/json", fixtureBody(t, strings.Repeat("a", maxRecipeExtractBodyBytes)), true, 413},
 	}

@@ -128,7 +128,11 @@ func recipeExtractHandler(getenv func(string) string, extract recipeExtractor, t
 		var req recipeExtractRequest
 		dec := json.NewDecoder(strings.NewReader(string(raw)))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&req) != nil || dec.More() || strings.TrimSpace(req.Text) == "" {
+		if dec.Decode(&req) != nil || strings.TrimSpace(req.Text) == "" {
+			fail(http.StatusBadRequest, "invalid_request")
+			return
+		}
+		if dec.Decode(new(any)) != io.EOF {
 			fail(http.StatusBadRequest, "invalid_request")
 			return
 		}
