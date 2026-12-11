@@ -137,7 +137,7 @@ export function CookPage() {
                           </span>
                         </label>
                         {step.timerSeconds !== null && Number.isFinite(step.timerSeconds) && step.timerSeconds > 0 && (
-                          <StepTimer scope={cookProgressScope} timerKey={JSON.stringify([night.day, recipe.id, step.id])} seconds={step.timerSeconds} />
+                          <StepTimer owner={cookProgressScope} recipe={recipe} timerKey={JSON.stringify([night.day, step.id])} seconds={step.timerSeconds} />
                         )}
                       </li>
                     ))}

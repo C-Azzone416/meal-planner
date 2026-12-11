@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, Link } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { PlannerProvider } from '../planner/store'
+import { PlannerProvider, usePlanner } from '../planner/store'
 import { StepTimer } from './StepTimer'
 import { CookPage } from './CookPage'
 
@@ -114,49 +114,62 @@ test('pausing after the deadline passed shows completion, never a resumable 0:00
   expect(within(timer(BROIL)).queryByRole('button', { name: 'Resume' })).toBeNull()
 })
 
-test('editing the step duration starts fresh for running, paused and completed timers', () => {
-  const scope = {}
-  const view = (seconds: number) => <StepTimer scope={scope} timerKey="1:r:cook:s" seconds={seconds} />
-  const { rerender } = render(view(60))
+test('a new recipe object (edit, refresh, revert) starts every timer fresh; the same object keeps its state', () => {
+  const owner = {}
+  const a = { id: 'r' }
+  const view = (recipe: object) => <StepTimer owner={owner} recipe={recipe} timerKey={JSON.stringify([1, 's'])} seconds={60} />
+  const { rerender } = render(view(a))
   press('Step timer 1:00', 'Start'); advance(10_000)
-  rerender(view(90))
-  expect(display('Step timer 1:30')).toBe('1:30')
-  press('Step timer 1:30', 'Start'); advance(5_000); press('Step timer 1:30', 'Pause')
-  rerender(view(120))
-  expect(display('Step timer 2:00')).toBe('2:00')
-  press('Step timer 2:00', 'Start'); advance(120_000)
+  rerender(view(a))
+  expect(display('Step timer 1:00')).toBe('0:50')
+  rerender(view({ id: 'r' })) // refreshed object with identical content still resets
+  expect(display('Step timer 1:00')).toBe('1:00')
+  press('Step timer 1:00', 'Start'); advance(60_000)
   expect(screen.getByText('Time’s up')).toBeTruthy()
-  rerender(view(30))
-  expect(display('Step timer 0:30')).toBe('0:30')
+  rerender(view({ id: 'r' }))
   expect(screen.queryByText('Time’s up')).toBeNull()
-  rerender(view(120)) // 2:00→0:30→2:00: the old completed entry was evicted, not revived
-  expect(display('Step timer 2:00')).toBe('2:00')
-  expect(screen.queryByText('Time’s up')).toBeNull()
-})
-
-test('a 6→9→6 round trip never revives the old running or paused state', () => {
-  const scope = {}
-  const view = (seconds: number) => <StepTimer scope={scope} timerKey={JSON.stringify([1, 'r', 's'])} seconds={seconds} />
-  const { rerender } = render(view(6))
-  press('Step timer 0:06', 'Start'); advance(2000)
-  rerender(view(9)); rerender(view(6))
-  expect(display('Step timer 0:06')).toBe('0:06')
-  expect(within(timer('Step timer 0:06')).getByRole('button', { name: 'Start' })).toBeTruthy()
-  press('Step timer 0:06', 'Start'); advance(2000); press('Step timer 0:06', 'Pause')
-  rerender(view(9)); rerender(view(6))
-  expect(display('Step timer 0:06')).toBe('0:06')
+  expect(display('Step timer 1:00')).toBe('1:00')
 })
 
 test('tuple keys do not alias ids that contain separators', () => {
-  const scope = {}
-  render(<><StepTimer scope={scope} timerKey={JSON.stringify([1, 'a:b', 'c'])} seconds={60} /><StepTimer scope={scope} timerKey={JSON.stringify([1, 'a', 'b:c'])} seconds={60} /></>)
+  const owner = {}; const recipe = {}
+  render(<><StepTimer owner={owner} recipe={recipe} timerKey={JSON.stringify([1, 'a:b'])} seconds={60} /><StepTimer owner={owner} recipe={recipe} timerKey={JSON.stringify([1, 'a', 'b'])} seconds={60} /></>)
   fireEvent.click(screen.getAllByRole('button', { name: 'Start' })[0])
   expect(screen.getAllByRole('button', { name: 'Start' })).toHaveLength(1)
 })
 
+function Editor() {
+  const { getRecipe, updateRecipe } = usePlanner()
+  const set = (timerSeconds: number | null) => {
+    const recipe = getRecipe('gochujang-chicken')!
+    updateRecipe({ ...recipe, cookTonight: recipe.cookTonight.map((step) => step.id === 'roast' ? { ...step, timerSeconds } : step) })
+  }
+  return <><button onClick={() => set(null)}>Remove timer</button><button onClick={() => set(1380)}>Save 23:00</button><button onClick={() => set(540)}>Save 9:00</button></>
+}
+
+test('real provider flow: start 23:00, edit away and back to 23:00 (and via removed timer) → fresh Ready', () => {
+  render(<MemoryRouter initialEntries={['/cook?day=1']}><PlannerProvider accountId="account-a" storage={null}>
+    <Editor /><Link to="/away">Away</Link><Link to="/cook?day=1">Back</Link>
+    <Routes><Route path="/cook" element={<CookPage />} /><Route path="/away" element={<p>away</p>} /></Routes>
+  </PlannerProvider></MemoryRouter>)
+  press(ROAST, 'Start'); advance(10_000)
+  fireEvent.click(screen.getByRole('link', { name: 'Away' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }))
+  expect(display(ROAST)).toBe('22:50') // same recipe object: survives navigation
+  fireEvent.click(screen.getByRole('button', { name: 'Save 9:00' }))
+  expect(display('Step timer 9:00')).toBe('9:00')
+  fireEvent.click(screen.getByRole('button', { name: 'Remove timer' }))
+  expect(screen.queryByRole('group', { name: ROAST })).toBeNull()
+  fireEvent.click(screen.getByRole('link', { name: 'Away' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save 23:00' })) // edited while the Cook page is off screen
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }))
+  expect(display(ROAST)).toBe('23:00')
+  expect(within(timer(ROAST)).getByText('Ready')).toBeTruthy()
+})
+
 test('invalid durations render no timer', () => {
   for (const seconds of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
-    const { container, unmount } = render(<StepTimer scope={{}} timerKey="k" seconds={seconds} />)
+    const { container, unmount } = render(<StepTimer owner={{}} recipe={{}} timerKey="k" seconds={seconds} />)
     expect(container.textContent).toBe('')
     unmount()
   }

@@ -3,11 +3,12 @@ import { formatTimer } from '../planner/format'
 
 /** Deadline-based state: a running timer stores a wall-clock `endsAt`, never a decrementing tick count. */
 export type TimerState = { endsAt: number } | { remainingMs: number }
-type TimerStore = Map<string, { seconds: number; state: TimerState }>
+type TimerStore = Map<string, TimerState>
 
-// Timer state belongs to one signed-in provider lifetime (the scope object), so it survives page
-// navigation but never leaks across accounts. Callers pass an unambiguous JSON tuple key; an entry only applies to the duration it was started with.
-const timers = new WeakMap<object, TimerStore>()
+// Timer state is scoped to one signed-in provider lifetime (`owner`) AND one immutable recipe object. Any
+// recipe refresh/edit/revert produces a new object, so its timers start fresh with no duration history to
+// keep honest. Navigating away and back keeps the same object, so running timers survive.
+const timers = new WeakMap<object, WeakMap<object, TimerStore>>()
 
 export function formatCookTimer(seconds: number): string {
   const hours = Math.floor(seconds / 3600)
@@ -23,7 +24,7 @@ function audioCtor(): AudioCtor | undefined {
 /** Best-effort completion tone on a context created inside the Start gesture. Never required for completion. */
 function beep(ctx: AudioContext) {
   try {
-    void ctx.resume()
+    void ctx.resume().catch(() => {})
     const osc = ctx.createOscillator()
     osc.connect(ctx.destination)
     osc.start()
@@ -31,16 +32,11 @@ function beep(ctx: AudioContext) {
   } catch { /* the visible completion state is the contract */ }
 }
 
-export function StepTimer({ scope, timerKey: baseKey, seconds }: { scope: object; timerKey: string; seconds: number }) {
-  const timerKey = baseKey
+export function StepTimer({ owner, recipe, timerKey, seconds }: { owner: object; recipe: object; timerKey: string; seconds: number }) {
   const valid = Number.isFinite(seconds) && seconds > 0
   const [now, setNow] = useState(() => Date.now())
   const [, bump] = useReducer((n: number) => n + 1, 0)
-  // The duration is part of the identity: after an edit the step starts fresh, and the stale entry is evicted
-  // so a later edit back to the old length (6→9→6) cannot revive it.
-  const entry = timers.get(scope)?.get(timerKey)
-  const state = entry?.seconds === seconds ? entry.state : undefined
-  const stale = entry !== undefined && entry.seconds !== seconds
+  const state = timers.get(owner)?.get(recipe)?.get(timerKey)
   const running = state !== undefined && 'endsAt' in state
   const durationMs = seconds * 1000
   const remainingMs = state === undefined ? durationMs : 'endsAt' in state ? Math.max(0, state.endsAt - now) : state.remainingMs
@@ -70,15 +66,20 @@ export function StepTimer({ scope, timerKey: baseKey, seconds }: { scope: object
     announced.current = done
   }, [done])
 
-  useEffect(() => { if (stale) timers.get(scope)?.delete(timerKey) }, [stale, scope, timerKey])
-
-  useEffect(() => () => { void audio.current?.close().catch(() => {}); audio.current = null }, [])
+  useEffect(() => () => {
+    // Also runs when the account/recipe/step identity changes, so no context outlives the timer it belongs to.
+    const ctx = audio.current
+    audio.current = null
+    try { void Promise.resolve(ctx?.close()).catch(() => {}) } catch { /* best-effort */ }
+  }, [owner, recipe, timerKey])
 
   function set(next: TimerState | null) {
-    const store = timers.get(scope) ?? new Map() as TimerStore
+    const byRecipe = timers.get(owner) ?? new WeakMap<object, TimerStore>()
+    const store = byRecipe.get(recipe) ?? new Map<string, TimerState>()
     if (next === null) store.delete(timerKey)
-    else store.set(timerKey, { seconds, state: next })
-    timers.set(scope, store)
+    else store.set(timerKey, next)
+    byRecipe.set(recipe, store)
+    timers.set(owner, byRecipe)
     setNow(Date.now())
     bump()
   }
