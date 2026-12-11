@@ -28,8 +28,8 @@ export function AiImportSettingsMock({ syntheticDemo = false }: { syntheticDemo?
     </div>
     <p className="form-hint" id="ai-connect-reason">{canConnect ? 'Synthetic demo link only; nothing is contacted.' : eligible ? 'Already connected.' : 'Not eligible yet: hosted ChatGPT plan eligibility for this app is unconfirmed and not activated. Manual recipe entry is unaffected.'}</p>
     {syntheticDemo && <div className="chip-row" aria-label="Synthetic demo controls">
-      <button type="button" className="chip" onClick={() => setEligible((v) => !v)}>Demo: {eligible ? 'make ineligible' : 'make eligible'}</button>
-      <button type="button" className="chip" disabled={label === null} onClick={() => setRevoked(true)}>Demo: revoke grant</button>
+      <button type="button" className="chip" onClick={() => { if (eligible) setOn(false); setEligible((v) => !v) }}>Demo: {eligible ? 'make ineligible' : 'make eligible'}</button>
+      <button type="button" className="chip" disabled={label === null} onClick={() => { setRevoked(true); setOn(false) }}>Demo: revoke grant</button>
       <button type="button" className="chip" disabled={!revoked} onClick={() => setRevoked(false)}>Demo: reconnect</button>
     </div>}
   </section>

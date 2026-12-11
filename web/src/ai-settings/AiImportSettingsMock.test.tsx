@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AiImportSettingsMock } from './AiImportSettingsMock'
 
 afterEach(cleanup)
+const sw = () => screen.getByRole('switch') as HTMLInputElement
 const status = () => screen.getByTestId('ai-status').textContent
 
 describe('AiImportSettingsMock', () => {
@@ -31,6 +32,16 @@ describe('AiImportSettingsMock', () => {
     expect((screen.getByRole('switch') as HTMLInputElement).checked).toBe(true)
     fireEvent.click(screen.getByText('Demo: revoke grant'))
     expect(status()).toBe('Reconnect')
+    expect(sw().checked).toBe(false)
+    fireEvent.click(screen.getByText('Demo: reconnect'))
+    expect(status()).toBe('Ready')
+    expect(sw().checked).toBe(false) // no silent resume
+    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByText('Demo: make ineligible'))
+    expect(status()).toBe('Not eligible')
+    expect(sw().checked).toBe(false)
+    fireEvent.click(screen.getByText('Demo: make eligible'))
+    expect(sw().checked).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
     expect(status()).toBe('Not connected')
     expect((screen.getByRole('switch') as HTMLInputElement).checked).toBe(false)
