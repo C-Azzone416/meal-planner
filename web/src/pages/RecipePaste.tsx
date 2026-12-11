@@ -53,7 +53,7 @@ export function RecipePaste({ getValues, setValues, disabled, onDirtyChange }: {
     <summary>Paste a recipe (optional)</summary>
     <div className="rx-field">
       <label htmlFor="paste-source">Recipe text</label>
-      <textarea id="paste-source" rows={8} value={text} onChange={(event) => { setText(event.target.value); onDirtyChange(event.target.value.trim().length > 0) }} aria-describedby="paste-hint" />
+      <textarea id="paste-source" rows={8} value={text} onChange={(event) => { cancel(); setText(event.target.value); onDirtyChange(event.target.value.trim().length > 0) }} aria-describedby="paste-hint" />
       <p id="paste-hint" className="rx-hint">Only empty fields are filled; what you have typed is kept. Nothing is saved until you press Save recipe.</p>
     </div>
     <div className="button-row">

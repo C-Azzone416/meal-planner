@@ -143,6 +143,15 @@ test('unsaved pasted text uses the existing discard confirmation', () => {
   expect(screen.getByRole('heading', { name: 'Discard changes?' })).toBeTruthy()
 })
 
+test('editing the source cancels its pending fill and keeps the replacement text', async () => {
+  const d = deferred(); setup(() => d.promise); paste('First source'); fill()
+  paste('Replacement source')
+  await act(async () => { d.resolve(ok()) })
+  expect(val(/^Title/)).toBe('')
+  expect((screen.getByLabelText('Recipe text') as HTMLTextAreaElement).value).toBe('Replacement source')
+  expect(screen.queryByRole('region', { name: 'Review filled recipe' })).toBeNull()
+})
+
 test('review preserves skipped source wording and never labels a populated quantity blank', () => {
   const data = { ...good, ingredients: [{ name: 'flour', quantity: 2, unit: 'cup', note: 'sifted' }] }
   const added = mergeExtraction(emptyForm(), data)
