@@ -119,7 +119,7 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
   const pendingFocus = useRef<string | null>(null)
 
   const valuesRef = useRef(values)
-  valuesRef.current = values
+  useEffect(() => { valuesRef.current = values }, [values])
 
   const dirty = JSON.stringify(values) !== initialJson
   const errors = useMemo(() => (submitted ? validate(values) : []), [submitted, values])

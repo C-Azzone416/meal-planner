@@ -8,9 +8,9 @@ type Phase = { name: 'idle' } | { name: 'loading' } | { name: 'error'; message: 
 export function RecipePaste({ getValues, setValues, disabled }: { getValues: () => RecipeFormValues; setValues: (values: RecipeFormValues) => void; disabled: boolean }) {
   const { extract, accountId } = useContext(RecipeExtractorContext)
   const accountRef = useRef(accountId)
-  accountRef.current = accountId
+  useEffect(() => { accountRef.current = accountId }, [accountId])
   const disabledRef = useRef(disabled)
-  disabledRef.current = disabled
+  useEffect(() => { disabledRef.current = disabled }, [disabled])
   const [text, setText] = useState('')
   const [phase, setPhase] = useState<Phase>({ name: 'idle' })
   const controller = useRef<AbortController | null>(null)
