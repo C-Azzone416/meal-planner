@@ -69,7 +69,8 @@ export function createBroker(controls: Controls, now: () => number) {
       if (l) providerOwners.delete(key(l.provider))
       links.delete(key(session.app)); optIn.delete(key(session.app))
     },
-    revoke(app: Identity) { const l = links.get(key(app)); if (l) l.revoked = true },
+    // Invalid grant: deny at once and clear opt-in so a later reconnect never silently resumes.
+    revoke(app: Identity) { const l = links.get(key(app)); if (l) l.revoked = true; optIn.delete(key(app)) },
     maskedLabel: (app: Identity) => links.get(key(app))?.maskedLabel,
     status(app: Identity): ProviderStatus { return deriveStatus({ eligible: controls.eligible, connected: links.has(key(app)), revoked: links.get(key(app))?.revoked ?? false }) },
     // Credential is chosen ONLY from the verified session's own app identity; the request has no owner/provider field.
@@ -80,10 +81,10 @@ export function createBroker(controls: Controls, now: () => number) {
       if (controls.environment !== 'synthetic-test') return { allow: false, reason: 'wrong-environment' }
       if (controls.killSwitch) return { allow: false, reason: 'kill-switch' }
       if (!controls.eligible) return { allow: false, reason: 'ineligible' }
-      if (!optIn.has(k)) return { allow: false, reason: 'off' }
       const l = links.get(k)
       if (!l) return { allow: false, reason: 'not-connected' }
       if (l.revoked) return { allow: false, reason: 'revoked' }
+      if (!optIn.has(k)) return { allow: false, reason: 'off' }
       if ((used.get(k) ?? 0) >= controls.quota) return { allow: false, reason: 'quota-exhausted' }
       used.set(k, (used.get(k) ?? 0) + 1)
       providerCalls++ // fake provider call happens only after every check passes

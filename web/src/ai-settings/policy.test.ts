@@ -70,7 +70,7 @@ describe('authorize denies with zero provider calls', () => {
     ['ineligible', { eligible: false }, () => {}, 'ineligible'],
     ['quota exhausted', { quota: 0 }, () => {}, 'quota-exhausted'],
     ['off', {}, (b, s) => b.setEnabled(s, false), 'off'],
-    ['disconnected', {}, (b, s) => b.disconnect(s), 'not-connected'],
+    ['disconnected (clears opt-in too)', {}, (b, s) => b.disconnect(s), 'not-connected'],
     ['revoked', {}, (b, s) => b.revoke(s.app), 'revoked'],
   ]
   for (const [name, over, mutate, reason] of cases) {
@@ -80,6 +80,14 @@ describe('authorize denies with zero provider calls', () => {
       expect(b.providerCalls).toBe(0)
     })
   }
+  it('revoke and disconnect clear opt-in: re-linking stays Off until the user turns it On again', () => {
+    const b = createBroker(ctl(), now); const a = sess('s1', 'A'); ready(b, a, 'p1')
+    b.revoke(a.app); b.disconnect(a)
+    expect(link(b, a, 'p1')).toEqual({ ok: true })
+    expect(b.authorize(a)).toEqual({ allow: false, reason: 'off' })
+    b.setEnabled(a, true)
+    expect(b.authorize(a).allow).toBe(true)
+  })
   it('missing or stale session', () => {
     const b = createBroker(ctl(), now); const a = sess('s1', 'A'); ready(b, a, 'p1')
     expect(b.authorize(null)).toEqual({ allow: false, reason: 'no-session' })
