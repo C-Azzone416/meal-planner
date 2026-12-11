@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { EXTRACT_TIMEOUT_MS, MAX_SOURCE_CHARS, mergeExtraction, parseExtraction, RecipeExtractorContext, type ReviewSummary } from './recipeImport'
 import type { RecipeFormValues } from './recipeForm'
 
@@ -8,13 +8,17 @@ type Phase = { name: 'idle' } | { name: 'loading' } | { name: 'error'; message: 
 export function RecipePaste({ getValues, setValues, disabled }: { getValues: () => RecipeFormValues; setValues: (values: RecipeFormValues) => void; disabled: boolean }) {
   const { extract, accountId } = useContext(RecipeExtractorContext)
   const accountRef = useRef(accountId)
-  useEffect(() => { accountRef.current = accountId }, [accountId])
+  const extractorRef = useRef(extract)
   const disabledRef = useRef(disabled)
-  useEffect(() => { disabledRef.current = disabled }, [disabled])
+  useLayoutEffect(() => { accountRef.current = accountId; extractorRef.current = extract; disabledRef.current = disabled }, [accountId, extract, disabled])
   const [text, setText] = useState('')
   const [phase, setPhase] = useState<Phase>({ name: 'idle' })
   const controller = useRef<AbortController | null>(null)
-  useEffect(() => () => controller.current?.abort(), [])
+  const active = useRef(true)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => { active.current = false; controller.current?.abort() }
+  }, [accountId, extract])
 
   const start = async () => {
     if (controller.current) return // one request per explicit click
@@ -32,9 +36,9 @@ export function RecipePaste({ getValues, setValues, disabled }: { getValues: () 
     })
     stop.catch(() => undefined)
     try { outcome = parseExtraction(await Promise.race([extract(text, { signal: own.signal, accountId }), stop])) } catch { outcome = { kind: 'error' as const } } finally { clearTimeout(timer) }
-    if (controller.current !== own) return // cancelled or unmounted
+    if (!active.current || controller.current !== own) return // cancelled or unmounted
     controller.current = null
-    if (accountRef.current !== startedFor) return setPhase({ name: 'idle' })
+    if (accountRef.current !== startedFor || extractorRef.current !== extract) return setPhase({ name: 'idle' })
     if (disabledRef.current) return setPhase({ name: 'error', message: 'The form is locked for saving, so nothing was filled.' })
     if (outcome.kind === 'refused') return setPhase({ name: 'error', message: 'This text could not be read as a recipe. Your text is still here; nothing was filled.' })
     if (outcome.kind === 'error') return setPhase({ name: 'error', message: 'Fill recipe is not available (or returned something unusable). Your text is still here; nothing was filled. Fill the form by hand.' })
@@ -56,7 +60,7 @@ export function RecipePaste({ getValues, setValues, disabled }: { getValues: () 
       <button type="button" className="button button--green rx-button" disabled={disabled || loading} onClick={() => void start()}>{loading ? 'Filling…' : 'Fill recipe form'}</button>
       {loading && <button type="button" className="button button--paper rx-button" onClick={cancel}>Cancel fill</button>}
     </div>
-    <div role="status" aria-live="polite">{loading && <p className="rx-hint">Reading the pasted text…</p>}</div>
+    <div role="status" aria-live="polite">{loading ? <p className="rx-hint">Reading the pasted text…</p> : phase.name === 'review' ? <p className="rx-hint">Recipe fields are ready to review before saving.</p> : null}</div>
     {phase.name === 'error' && <p role="alert" className="field-error">{phase.message}</p>}
     {phase.name === 'review' && <div className="inline-note" role="region" aria-label="Review filled recipe">
       <h2>Review before saving</h2>

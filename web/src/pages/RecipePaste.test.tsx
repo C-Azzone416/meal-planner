@@ -4,7 +4,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { PlannerProvider } from '../planner/store'
 import { RecipeFormPage } from './RecipeFormPage'
-import { EXTRACT_TIMEOUT_MS, parseExtraction, RecipeExtractorContext, type RecipeExtractor } from './recipeImport'
+import { EXTRACT_TIMEOUT_MS, mergeExtraction, parseExtraction, RecipeExtractorContext, type RecipeExtractor } from './recipeImport'
+import { emptyForm } from './recipeForm'
 
 // Synthetic fixtures only. The extractor is injected here; production defaults to an inert, unavailable one.
 const good = {
@@ -22,11 +23,12 @@ const ok = (recipe: object = good) => ({ recipe })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 function setup(extract: RecipeExtractor, mode: 'new' | 'edit' = 'new', accountId = 'u1') {
-  const tree = (id: string) => <PlannerProvider storage={null}><RecipeExtractorContext.Provider value={{ extract, accountId: id }}>
-    <RouterProvider router={createMemoryRouter([{ path: '/recipes/new', element: <RecipeFormPage mode="new" /> }, { path: '/recipes/:recipeId/edit', element: <RecipeFormPage mode="edit" /> }, { path: '*', element: <p>elsewhere</p> }], { initialEntries: [mode === 'new' ? '/recipes/new' : '/recipes/missing/edit'] })} />
+  const router = createMemoryRouter([{ path: '/recipes/new', element: <RecipeFormPage mode="new" /> }, { path: '/recipes/:recipeId/edit', element: <RecipeFormPage mode="edit" /> }, { path: '*', element: <p>elsewhere</p> }], { initialEntries: [mode === 'new' ? '/recipes/new' : '/recipes/missing/edit'] })
+  const tree = (id: string, extractor = extract) => <PlannerProvider storage={null}><RecipeExtractorContext.Provider value={{ extract: extractor, accountId: id }}>
+    <RouterProvider router={router} />
   </RecipeExtractorContext.Provider></PlannerProvider>
   const view = render(tree(accountId))
-  return { rerenderAccount: (id: string) => view.rerender(tree(id)) }
+  return { rerenderAccount: (id: string) => view.rerender(tree(id)), rerenderExtractor: (next: RecipeExtractor) => view.rerender(tree(accountId, next)) }
 }
 const paste = (text = 'Test Soup\nwater') => fireEvent.change(screen.getByLabelText('Recipe text'), { target: { value: text } })
 const fill = () => fireEvent.click(screen.getByRole('button', { name: /Fill recipe form|Filling/ }))
@@ -111,6 +113,33 @@ test('late response after unmount does not throw', async () => {
   paste(); fill()
   cleanup()
   await act(async () => { d.resolve(ok()) })
+})
+
+test('replacing the provider aborts its pending fill and allows a fresh request', async () => {
+  const d = deferred()
+  const { rerenderExtractor } = setup(() => d.promise)
+  paste(); fill()
+  rerenderExtractor(async () => ok({ ...good, title: 'New provider result' }))
+  await act(async () => { d.resolve(ok()) })
+  expect(val(/^Title/)).toBe('')
+  fill()
+  await screen.findByRole('region', { name: 'Review filled recipe' })
+  expect(val(/^Title/)).toBe('New provider result')
+})
+
+test('review preserves skipped source wording and never labels a populated quantity blank', () => {
+  const data = { ...good, ingredients: [{ name: 'flour', quantity: 2, unit: 'cup', note: 'sifted' }] }
+  const added = mergeExtraction(emptyForm(), data)
+  expect(added.summary.notes).toContain('flour: sifted')
+  expect(added.summary.notes.join(' ')).not.toContain('quantity left blank')
+  const current = emptyForm()
+  current.ingredients[0].name = 'My ingredient'
+  current.cookTonight[0].text = 'My step'
+  const kept = mergeExtraction(current, data)
+  expect(kept.summary.notes).toContain('Not added: 2 cup flour sifted')
+  expect(kept.summary.notes).toContain(`Step 2 not added: ${JSON.stringify(good.steps[1])}`)
+  expect(kept.values.ingredients).toBe(current.ingredients)
+  expect(kept.values.cookTonight).toBe(current.cookTonight)
 })
 
 test('failure, refusal, malformed and blank/oversize input keep text and fill nothing', async () => {

@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { FridgePanel, PaperTitle, PreviewNotice } from '../components/FridgePanel'
@@ -119,7 +119,7 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
   const pendingFocus = useRef<string | null>(null)
 
   const valuesRef = useRef(values)
-  useEffect(() => { valuesRef.current = values }, [values])
+  useLayoutEffect(() => { valuesRef.current = values }, [values])
 
   const dirty = JSON.stringify(values) !== initialJson
   const errors = useMemo(() => (submitted ? validate(values) : []), [submitted, values])

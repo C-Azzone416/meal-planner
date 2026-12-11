@@ -87,11 +87,14 @@ export function mergeExtraction(current: RecipeFormValues, data: ExtractedRecipe
         const row = blankRow('ingredients') as IngredientRow
         row.name = item.name
         if (item.quantity !== null) { row.quantity = fmt(item.quantity); row.unit = item.unit }
-        if (item.quantity === null || item.note) s.notes.push(`${item.name}: ${[item.note, item.quantity === null && item.unit ? item.unit : ''].filter(Boolean).join(' ') || 'amount not given'} (quantity left blank)`)
+        if (item.quantity === null || item.note) s.notes.push(`${item.name}: ${[item.note, item.quantity === null && item.unit ? item.unit : ''].filter(Boolean).join(' ') || 'amount not given'}${item.quantity === null ? ' (quantity left blank)' : ''}`)
         return row
       })
       s.filled.push(`${data.ingredients.length} ingredient${data.ingredients.length === 1 ? '' : 's'} (aisle left at ${defaults.ingredients[0].aisle}; check each one)`)
-    } else s.kept.push(`Ingredients: kept your ${current.ingredients.filter((r) => !blankIngredient(r)).length} existing; ${data.ingredients.length} in the pasted text not added`)
+    } else {
+      s.kept.push(`Ingredients: kept your ${current.ingredients.filter((r) => !blankIngredient(r)).length} existing; ${data.ingredients.length} in the pasted text not added`)
+      data.ingredients.forEach((item) => s.notes.push(`Not added: ${[item.quantity, item.unit, item.name, item.note].filter((part) => part !== null && part !== '').join(' ')}`))
+    }
   } else s.missing.push('Ingredients: none found in the pasted text')
 
   if (data.steps.length > 0) {
@@ -99,7 +102,10 @@ export function mergeExtraction(current: RecipeFormValues, data: ExtractedRecipe
       data.steps.forEach((text, i) => { if (/\n/.test(text)) s.notes.push(`Step ${i + 1} had line breaks in the source; the editor shows it on one line. Original: ${JSON.stringify(text)}`) })
       next.cookTonight = data.steps.map((text) => ({ ...(blankRow('cookTonight') as CookRow), text: text.replace(/\s*\n\s*/g, ' ').trim() }))
       s.filled.push(`${data.steps.length} cook step${data.steps.length === 1 ? '' : 's'} (timers left blank)`)
-    } else s.kept.push(`Cook steps: kept your existing steps; ${data.steps.length} in the pasted text not added`)
+    } else {
+      s.kept.push(`Cook steps: kept your existing steps; ${data.steps.length} in the pasted text not added`)
+      data.steps.forEach((text, index) => s.notes.push(`Step ${index + 1} not added: ${JSON.stringify(text)}`))
+    }
   } else s.missing.push('Cook steps: none found in the pasted text')
   return { values: next, summary: s }
 }
