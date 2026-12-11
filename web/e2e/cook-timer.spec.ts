@@ -36,7 +36,8 @@ async function reachCook(page: Page): Promise<string> {
   return day
 }
 
-test('real editor → week → Cook: timer Start, countdown, completion, resume after background', async ({ page, context }, info) => {
+test('real editor → week → Cook: timer Start, countdown, completion, resume after background', async ({ page, context, browser }, info) => {
+  console.log(`BROWSER ${info.project.name} ${browser.browserType().name()} ${browser.version()}`)
   const day = await reachCook(page)
   await page.getByRole('button', { name: day, exact: true }).click() // the Cook link shows on the selected night
   await page.getByRole('link', { name: 'Cook tonight →', description: new RegExp(day) }).click()
@@ -54,6 +55,7 @@ test('real editor → week → Cook: timer Start, countdown, completion, resume 
   // Background the tab (a second foreground page) past the deadline, then resume.
   const other = await context.newPage(); await other.goto('about:blank')
   await other.waitForTimeout(7000)
+  console.log(`BACKGROUND document.hidden=${await page.evaluate(() => document.hidden)} visibility=${await page.evaluate(() => document.visibilityState)}`)
   await page.bringToFront(); await other.close()
   await expect(page.getByText('Time’s up')).toBeVisible({ timeout: 5000 })
   await page.screenshot({ path: info.outputPath('cook-complete.png') })
