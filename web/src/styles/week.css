@@ -377,3 +377,26 @@
   font-size: .875rem;
   line-height: 1.4;
 }
+
+.cook-timer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
+.cook-timer .button {
+  padding: 8px 14px;
+  min-height: 44px;
+}
+
+.cook-timer--done .timer {
+  background: var(--rust) !important;
+}
+
+.cook-timer--done .cook-timer-status {
+  font-weight: 800;
+  color: var(--rust);
+}
