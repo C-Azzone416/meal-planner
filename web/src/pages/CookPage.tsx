@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { FridgePanel, PreviewNotice } from '../components/FridgePanel'
 import { StateCard } from '../components/StateCard'
-import { formatAmount, formatDuration, formatTimer } from '../planner/format'
+import { formatAmount, formatDuration } from '../planner/format'
 import { normalizeUnit } from '../planner/keys'
 import { usePlanner } from '../planner/store'
 import { DAY_NAMES } from '../planner/types'
+import { StepTimer } from './StepTimer'
 import '../styles/week.css'
 
 // Transient progress belongs to one signed-in provider lifetime, not the browser module.
@@ -16,12 +17,6 @@ function roundCookQuantity(quantity: number, unit: string): number {
   if (quantity <= 0) return quantity
   const step = measuredUnits.has(normalizeUnit(unit)) ? 0.25 : 1
   return Math.max(1, Math.round(quantity / step)) * step
-}
-
-function formatCookTimer(seconds: number): string {
-  const hours = Math.floor(seconds / 3600)
-  if (hours === 0) return formatTimer(seconds)
-  return `${hours}:${formatTimer(seconds % 3600).padStart(5, '0')}`
 }
 
 export function CookPage() {
@@ -61,7 +56,7 @@ export function CookPage() {
   const isFallback = requestedDay === null && night.day !== today
   const dinnerKey = `${night.day}:${recipe.id}`
   const completed = completedSteps?.get(dinnerKey)
-  const phases = [
+  const phases: { id: string; title: string; empty: string; steps: { id: string; text: string; detail: ReactNode; timerSeconds: number | null }[] }[] = [
     {
       id: 'prep-tonight',
       title: 'Prep tonight',
@@ -70,6 +65,7 @@ export function CookPage() {
         id: `prep:${id}`,
         text,
         detail: <span>{formatDuration(minutes)}</span>,
+        timerSeconds: null as number | null,
       })),
     },
     {
@@ -79,7 +75,8 @@ export function CookPage() {
       steps: recipe.cookTonight.map(({ id, text, timerSeconds }) => ({
         id: `cook:${id}`,
         text,
-        detail: timerSeconds === null ? null : <em className="timer">Timer {formatCookTimer(timerSeconds)}</em>,
+        detail: null,
+        timerSeconds,
       })),
     },
   ]
@@ -139,6 +136,9 @@ export function CookPage() {
                             {step.detail}
                           </span>
                         </label>
+                        {step.timerSeconds !== null && Number.isFinite(step.timerSeconds) && step.timerSeconds > 0 && (
+                          <StepTimer owner={cookProgressScope} recipe={recipe} timerKey={JSON.stringify([night.day, step.id])} seconds={step.timerSeconds} />
+                        )}
                       </li>
                     ))}
                   </ol>
