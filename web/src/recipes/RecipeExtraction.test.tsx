@@ -65,7 +65,11 @@ test('one mock fill preserves existing fields and issues no recipe writes until 
   const client = recipeClient(getAccessToken, expireSession, async (_url, init) => {
     if (!init?.method || init.method === 'GET') return json({ recipes: [], nextCursor: null })
     writes.push(init.method)
-    return json({ id: 'synthetic-saved' })
+    return json({
+      id: '11111111-1111-4111-8111-111111111111', revision: 1, status: 'approved', origin: 'manual',
+      createdAt: '2026-12-12T00:00:00Z', updatedAt: '2026-12-12T00:00:00Z',
+      content: JSON.parse(String(init.body)).content,
+    })
   })
   const router = createMemoryRouter([
     { path: '/recipes/new', element: <RecipeFormPage mode="new" /> },
