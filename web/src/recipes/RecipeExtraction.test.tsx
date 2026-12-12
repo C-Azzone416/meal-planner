@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useContext } from 'react'
-import { expect, test, vi } from 'vitest'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { afterEach, expect, test, vi } from 'vitest'
 import { useAuth } from '../auth/AuthProvider'
+import { RecipeFormPage } from '../pages/RecipeFormPage'
 import { RecipeExtractorContext, type RecipeExtractor } from '../pages/recipeImport'
+import { PlannerProvider } from '../planner/store'
+import { recipeClient } from './api'
+import { RemoteRecipesProvider } from './RemoteRecipes'
 import { recipeExtractor, RecipeExtractionProvider } from './RecipeExtraction'
 
 vi.mock('../auth/AuthProvider', () => ({ useAuth: vi.fn() }))
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const ctx = (accountId = 'a1', signal = new AbortController().signal) => ({ signal, accountId })
@@ -32,14 +38,56 @@ test('no token means no request', async () => {
 
 test('401 expires the session; disabled/other errors do not, and nothing retries', async () => {
   const expire = vi.fn()
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(json({}, 404)).mockResolvedValueOnce(json({}, 422)).mockResolvedValueOnce(json({}, 401))
+  const fetcher = vi.fn<typeof fetch>()
   const run = recipeExtractor(async () => 't', expire, () => true, fetcher)
-  await expect(run('x', ctx())).rejects.toThrow('404')
-  await expect(run('x', ctx())).rejects.toThrow('422')
+  const failures = [403, 404, 422, 429, 503]
+  for (const status of failures) {
+    fetcher.mockResolvedValueOnce(json({}, status))
+    await expect(run('x', ctx())).rejects.toThrow(String(status))
+  }
   expect(expire).not.toHaveBeenCalled()
+  fetcher.mockResolvedValueOnce(json({}, 401))
   await expect(run('x', ctx())).rejects.toThrow('unauthorized')
   expect(expire).toHaveBeenCalledOnce()
-  expect(fetcher).toHaveBeenCalledTimes(3)
+  expect(fetcher).toHaveBeenCalledTimes(failures.length + 1)
+})
+
+test('one mock fill preserves existing fields and issues no recipe writes until explicit Save', async () => {
+  const extract = vi.fn<typeof fetch>().mockResolvedValue(json({ mock: true, recipe: {
+    title: 'Synthetic pancakes', servings: 4, activeMinutes: 10, totalMinutes: 20,
+    ingredients: [{ name: 'flour', quantity: 2, unit: 'cups' }], steps: ['Whisk.'], notes: [],
+  } }))
+  vi.stubGlobal('fetch', extract)
+  const getAccessToken = async () => 'synthetic'
+  const expireSession = vi.fn()
+  vi.mocked(useAuth).mockReturnValue({ getAccessToken, expireSession } as unknown as ReturnType<typeof useAuth>)
+  const writes: string[] = []
+  const client = recipeClient(getAccessToken, expireSession, async (_url, init) => {
+    if (!init?.method || init.method === 'GET') return json({ recipes: [], nextCursor: null })
+    writes.push(init.method)
+    return json({ id: 'synthetic-saved' })
+  })
+  const router = createMemoryRouter([
+    { path: '/recipes/new', element: <RecipeFormPage mode="new" /> },
+    { path: '*', element: <p>Recipe saved</p> },
+  ], { initialEntries: ['/recipes/new'] })
+  render(<RemoteRecipesProvider client={client}><PlannerProvider storage={null}>
+    <RecipeExtractionProvider accountId="a1"><RouterProvider router={router} /></RecipeExtractionProvider>
+  </PlannerProvider></RemoteRecipesProvider>)
+  fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Kept title' } })
+  fireEvent.change(screen.getByLabelText('Recipe text'), { target: { value: 'Synthetic pancakes' } })
+  expect(extract).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Fill recipe form' }))
+  await screen.findByRole('region', { name: 'Review filled recipe' })
+  expect(extract).toHaveBeenCalledOnce()
+  expect(extract.mock.calls[0][0]).toBe('/api/recipe-extract')
+  expect(screen.getByDisplayValue('Kept title')).toBeTruthy()
+  expect(screen.getByDisplayValue('flour')).toBeTruthy()
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
+  await screen.findByText('Recipe saved')
+  expect(writes).toEqual(['POST'])
+  expect(extract).toHaveBeenCalledOnce()
 })
 
 test('a late 401 after an account switch or abort does not expire the new session', async () => {

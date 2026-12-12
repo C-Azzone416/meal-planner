@@ -6,12 +6,25 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func previewEnv(k string) string {
-	return map[string]string{"VERCEL_ENV": "preview", RecipeExtractMockFlag: "1"}[k]
+	return map[string]string{
+		"VERCEL_ENV": "preview", RecipeExtractMockFlag: "1",
+		mockOwnerIssuer: testIssuer, mockOwnerSubject: "user-test",
+	}[k]
+}
+
+func allowMockAttempt(context.Context) (bool, error) { return true, nil }
+
+func countedMock(calls *atomic.Int32) recipeExtractor {
+	return func(ctx context.Context, text string) (recipeExtractResult, error) {
+		calls.Add(1)
+		return mockRecipeExtractor(ctx, text)
+	}
 }
 
 func extractCall(t *testing.T, h http.Handler, method, ctype, body string, identified bool) *httptest.ResponseRecorder {
@@ -21,7 +34,7 @@ func extractCall(t *testing.T, h http.Handler, method, ctype, body string, ident
 		req.Header.Set("Content-Type", ctype)
 	}
 	if identified {
-		req = req.WithContext(context.WithValue(req.Context(), bearerContextKey{}, UserIdentity{Issuer: testIssuer, Subject: "account-a"}))
+		req = req.WithContext(context.WithValue(req.Context(), bearerContextKey{}, UserIdentity{Issuer: testIssuer, Subject: "user-test"}))
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -37,7 +50,7 @@ func fixtureBody(t *testing.T, text string) string {
 }
 
 func TestRecipeExtractMockReturnsFaithfulFixtureOnly(t *testing.T) {
-	h := recipeExtractHandler(previewEnv, mockRecipeExtractor, time.Second)
+	h := recipeExtractHandler(previewEnv, allowMockAttempt, mockRecipeExtractor, time.Second)
 	rec := extractCall(t, h, "POST", "application/json; charset=utf-8", fixtureBody(t, RecipeExtractMockFixture), true)
 	if rec.Code != 200 {
 		t.Fatal(rec.Code, rec.Body.String())
@@ -71,16 +84,20 @@ func TestRecipeExtractMockReturnsFaithfulFixtureOnly(t *testing.T) {
 }
 
 func TestRecipeExtractMockFailsClosed(t *testing.T) {
-	env := func(vercel, flag string) func(string) string {
+	env := func(key, value string) func(string) string {
 		return func(k string) string {
-			return map[string]string{"VERCEL_ENV": vercel, RecipeExtractMockFlag: flag}[k]
+			if k == key {
+				return value
+			}
+			return previewEnv(k)
 		}
 	}
 	good := fixtureBody(t, RecipeExtractMockFixture)
-	calls := 0
-	spy := func(ctx context.Context, text string) (recipeExtractResult, error) {
-		calls++
-		return mockRecipeExtractor(ctx, text)
+	var calls atomic.Int32
+	reservations := 0
+	reserve := func(context.Context) (bool, error) {
+		reservations++
+		return true, nil
 	}
 	cases := []struct {
 		name       string
@@ -92,10 +109,17 @@ func TestRecipeExtractMockFailsClosed(t *testing.T) {
 		want       int
 	}{
 		{"no identity", previewEnv, "POST", "application/json", good, false, 401},
-		{"flag missing", env("preview", ""), "POST", "application/json", good, true, 404},
-		{"flag false", env("preview", "true"), "POST", "application/json", good, true, 404},
-		{"production with flag", env("production", "1"), "POST", "application/json", good, true, 404},
-		{"unset environment", env("", "1"), "POST", "application/json", good, true, 404},
+		{"flag missing", env(RecipeExtractMockFlag, ""), "POST", "application/json", good, true, 404},
+		{"flag false", env(RecipeExtractMockFlag, "true"), "POST", "application/json", good, true, 404},
+		{"production with flag", env("VERCEL_ENV", "production"), "POST", "application/json", good, true, 404},
+		{"unset environment", env("VERCEL_ENV", ""), "POST", "application/json", good, true, 404},
+		{"missing issuer", env(mockOwnerIssuer, ""), "POST", "application/json", good, true, 404},
+		{"missing owner", env(mockOwnerSubject, ""), "POST", "application/json", good, true, 404},
+		{"blank owner", env(mockOwnerSubject, " "), "POST", "application/json", good, true, 404},
+		{"padded owner", env(mockOwnerSubject, "user-test "), "POST", "application/json", good, true, 404},
+		{"wrong issuer", env(mockOwnerIssuer, "https://other.invalid"), "POST", "application/json", good, true, 403},
+		{"case mismatch", env(mockOwnerSubject, "USER-TEST"), "POST", "application/json", good, true, 403},
+		{"non fixture", previewEnv, "POST", "application/json", fixtureBody(t, RecipeExtractMockFixture+" "), true, 422},
 		{"GET", previewEnv, "GET", "", "", true, 405},
 		{"bad mime", previewEnv, "POST", "text/plain", good, true, 415},
 		{"no mime", previewEnv, "POST", "", good, true, 415},
@@ -110,21 +134,43 @@ func TestRecipeExtractMockFailsClosed(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rec := extractCall(t, recipeExtractHandler(c.env, spy, time.Second), c.method, c.ctype, c.body, c.identified)
+			rec := extractCall(t, recipeExtractHandler(c.env, reserve, countedMock(&calls), time.Second), c.method, c.ctype, c.body, c.identified)
 			if rec.Code != c.want {
 				t.Fatal(rec.Code, rec.Body.String())
 			}
 		})
 	}
-	if calls != 0 {
-		t.Fatalf("extractor ran %d times for rejected requests", calls)
+	if calls.Load() != 0 || reservations != 0 {
+		t.Fatalf("rejected requests made %d reservations and %d mock calls", reservations, calls.Load())
+	}
+}
+
+func TestRecipeExtractBudgetFailsClosed(t *testing.T) {
+	var calls atomic.Int32
+	for _, tc := range []struct {
+		name    string
+		reserve mockReservation
+		status  int
+	}{
+		{"missing", nil, 503},
+		{"unavailable", func(context.Context) (bool, error) { return false, context.Canceled }, 503},
+		{"uncertain commit", func(context.Context) (bool, error) { return true, context.DeadlineExceeded }, 503},
+		{"exhausted", func(context.Context) (bool, error) { return false, nil }, 429},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := recipeExtractHandler(previewEnv, tc.reserve, countedMock(&calls), time.Second)
+			rec := extractCall(t, h, "POST", "application/json", fixtureBody(t, RecipeExtractMockFixture), true)
+			if rec.Code != tc.status || calls.Load() != 0 {
+				t.Fatalf("status %d, mock calls %d", rec.Code, calls.Load())
+			}
+		})
 	}
 }
 
 func TestRecipeExtractMockInjectedFailures(t *testing.T) {
 	text := fixtureBody(t, RecipeExtractMockFixture)
 	run := func(fn recipeExtractor, timeout time.Duration) *httptest.ResponseRecorder {
-		return extractCall(t, recipeExtractHandler(previewEnv, fn, timeout), "POST", "application/json", text, true)
+		return extractCall(t, recipeExtractHandler(previewEnv, allowMockAttempt, fn, timeout), "POST", "application/json", text, true)
 	}
 	if rec := run(func(context.Context, string) (recipeExtractResult, error) {
 		return recipeExtractResult{Mock: true, Refusal: true}, nil
@@ -159,22 +205,43 @@ func TestRecipeExtractMockInjectedFailures(t *testing.T) {
 	}
 }
 
-func TestRecipeExtractMockRequiresBearerBeforeHandler(t *testing.T) {
+func TestRecipeExtractMockOnlyVerifiedOwner(t *testing.T) {
 	f := newBearerFixture(t)
-	h := RequireUserWithConfig(f.config(), recipeExtractHandler(previewEnv, mockRecipeExtractor, time.Second))
-	req := httptest.NewRequest("POST", "/api/recipe-extract", strings.NewReader(fixtureBody(t, RecipeExtractMockFixture)))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != 401 {
-		t.Fatal(rec.Code)
-	}
-	req = httptest.NewRequest("POST", "/api/recipe-extract", strings.NewReader(fixtureBody(t, RecipeExtractMockFixture)))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+f.token(t, f.claims()))
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatal(rec.Code, rec.Body.String())
+	cfg := f.config()
+	cfg.AllowedEmail = ""
+	cfg.AllowedEmailsJSON = membershipJSON(testAllowedEmail, testOtherEmail)
+	other := f.claims()
+	other["email"], other["sub"] = testOtherEmail, "another-user"
+	sameEmail := f.claims()
+	sameEmail["sub"] = "different-account"
+	for _, tc := range []struct {
+		name   string
+		claims map[string]any
+		status int
+		want   int32
+	}{
+		{"signed out", nil, 401, 0},
+		{"other authorized account", other, 403, 0},
+		{"same email different ID", sameEmail, 403, 0},
+		{"verified owner", f.claims(), 200, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls, reservations atomic.Int32
+			reserve := func(context.Context) (bool, error) {
+				reservations.Add(1)
+				return true, nil
+			}
+			h := RequireUserWithConfig(cfg, recipeExtractHandler(previewEnv, reserve, countedMock(&calls), time.Second))
+			req := httptest.NewRequest("POST", "/api/recipe-extract", strings.NewReader(fixtureBody(t, RecipeExtractMockFixture)))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.claims != nil {
+				req.Header.Set("Authorization", "Bearer "+f.token(t, tc.claims))
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.status || reservations.Load() != tc.want || calls.Load() != tc.want {
+				t.Fatalf("status %d, reservations %d, mock calls %d", rec.Code, reservations.Load(), calls.Load())
+			}
+		})
 	}
 }

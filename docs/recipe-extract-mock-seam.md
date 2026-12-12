@@ -1,17 +1,28 @@
 # Recipe extraction mock seam (#115)
 
-`POST /api/recipe-extract` lets the authenticated `/recipes/new` editor exercise **Paste a recipe → Fill recipe form** in a Vercel Preview. It is a mock: no provider, key, network, database, storage or logging, so no billable call is possible. Live eligibility, quotas and providers are future #116 gates.
+`POST /api/recipe-extract` lets the designated owner exercise **Paste a recipe → Fill recipe form** at `/recipes/new` using one synthetic fixture. No provider, OAuth activation, API key, fallback or billable call is involved. The mock stores only an attempt counter. It never logs pasted text or writes recipes. #116 and any live integration remain separate decisions.
 
-## Default-off flag (server-only; no deployment setting is changed by this code)
+## Server configuration and release gates
 
-Otherwise `404 mock_disabled`, both are required:
+Leave the feature off until the exact candidate has cleared trusted source validation, locked CI and independent review, and Caroline has approved a protected private Preview route. Verify deployment protection separately. The Preview environment label alone cannot prove it. Never merge to obtain this evidence.
 
-- `VERCEL_ENV=preview` (Production and unset are always denied, even with the flag)
-- `MEAL_RECIPE_IMPORT_MOCK_ENABLED=1` (exactly `1`)
+The endpoint requires all of the following server-side settings on that protected candidate only. No deployment or settings changes are included here.
+
+- `VERCEL_ENV=preview` from the hosting platform.
+- `MEAL_RECIPE_IMPORT_MOCK_OWNER_ISSUER` and `MEAL_RECIPE_IMPORT_MOCK_OWNER_SUBJECT` from Caroline's verified Preview Meal Planner identity. The authorized operator must confirm the issuer and account ID with the existing auth service, then supply both privately. Use the exact issuer and subject that own recipes. Do not copy tokens, IDs or emails into code, reports, client variables or request bodies.
+- `MEAL_RECIPE_IMPORT_MOCK_ENABLED=1` exactly, enabled last and removed after the private exercise.
+
+The ordinary `RequireUser` policy must succeed first. A signed-out request gets 401. Missing or padded owner configuration and any disabled environment get 404. A different authorized account gets 403. These cases consume no attempts and invoke no extractor.
+
+## Shared cap
+
+All instances must use the same existing private Preview recipe database. The proposed `hosted/migrations/007_recipe_extract_mock.sql` is an explicit, separately reviewed migration-owner operation after 001. It contains no runtime grants. Without an approved schema and existing access to read and update the counter, keep the feature disabled. The handler never provisions tables, grants permissions or resets the budget.
+
+The fixed allowance is **three attempts total** for this exercise, including concurrent requests, cold starts and redeploys. Only a validated owner request with the exact fixture can reserve a slot. A row lock serializes reservations and the transaction must commit before extraction. There is no automatic refill or refund. Exhaustion returns 429. An unavailable database, missing table or row, or uncertain commit returns 503. Neither invokes the mock. The counter carries no identity, source or recipe data.
 
 ## Contract
 
-Behind `RequireUser` plus an issuer/subject check. POST, `application/json`, body exactly `{"text": "..."}`. Limits: 64 KiB body, 8000 characters, 16 KiB output, 5 s timeout, no retries. Only this exact text is accepted (anything else: `422`):
+Send a POST with `application/json` and body `{"text": "..."}`. Limits are 64 KiB for the body, 8000 characters for the text, 16 KiB for the output and 5 seconds for reservation and extraction. The client makes no retries. Other valid text returns 422 without consuming an attempt. Use this exact fixture.
 
 ```
 Synthetic Test Pancakes
@@ -27,4 +38,10 @@ Steps:
 Synthetic fixture for mock testing only.
 ```
 
-Response: `{"mock":true,"recipe":{...}}` in the `parseExtraction` shape, with a note that no live provider was used. Manual check: paste the fixture at `/recipes/new` and press **Fill recipe form**; any other text fills nothing.
+The result is `{"mock":true,"recipe":{...}}` in the `parseExtraction` shape, with a note that no live provider was used.
+
+## Evidence to collect
+
+1. The local signed-fixture tests check owner, second authorized member and signed-out requests. The disposable loopback PostgreSQL integration test sends 20 concurrent requests through two pools and expects 3 successes, 17 exhausted responses, exactly 3 mock calls and 0 recipe or receipt rows.
+2. In the approved protected Preview only, record the candidate SHA and synthetic outcomes for signed-out, separate authorized member and owner sessions. Confirm 0 invocations for denied requests. Pre-fill a title and press **Fill recipe form** as owner. Confirm 1 mock result, the original title, filled empty fields and 0 recipe mutations. Only **Save recipe** should issue a single create.
+3. With the remaining two attempts, exercise concurrent owner requests and verify at most two additional results. Confirm further requests fail closed. Record counts only, keeping reservation counts separate from confirmed results if any request times out. Leave live provider access off.

@@ -1,5 +1,5 @@
 // Package handler is the authenticated, mock-only recipe extraction endpoint
-// (Preview + explicit server flag only; no provider, keys, storage or network).
+// (Preview only, with an explicit owner, flag and shared attempt budget).
 package handler
 
 import (

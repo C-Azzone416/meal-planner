@@ -12,14 +12,13 @@ import (
 	"unicode/utf8"
 )
 
-// Mock-only recipe extraction (#115). There is deliberately no provider, key,
-// network transport, storage or logging in this file: a billable model call is
-// impossible. It runs only in a Vercel Preview with an explicit server-only
-// flag, for one documented synthetic fixture. Live per-user eligibility, quota
-// and provider wiring are future #116 gates, not implied here.
+// Mock-only recipe extraction (#115). This endpoint has no provider or key.
+// Only a shared attempt count is persisted. Live access remains gated by #116.
 const (
 	// RecipeExtractMockFlag must be exactly "1" (alongside VERCEL_ENV=preview).
 	RecipeExtractMockFlag = "MEAL_RECIPE_IMPORT_MOCK_ENABLED"
+	mockOwnerIssuer       = "MEAL_RECIPE_IMPORT_MOCK_OWNER_ISSUER"
+	mockOwnerSubject      = "MEAL_RECIPE_IMPORT_MOCK_OWNER_SUBJECT"
 
 	// RecipeExtractMockFixture is the only text the mock accepts.
 	RecipeExtractMockFixture = "Synthetic Test Pancakes\n" +
@@ -91,10 +90,12 @@ const errUnrecognizedMockText = recipeExtractError("unrecognized mock text")
 // RecipeExtractMockHandler wraps the authenticated mock. It must be used behind
 // RequireUser; it also refuses a request without a verified identity.
 func RecipeExtractMockHandler() http.Handler {
-	return recipeExtractHandler(os.Getenv, mockRecipeExtractor, recipeExtractTimeout)
+	return recipeExtractHandler(os.Getenv, reserveMockAttempt, mockRecipeExtractor, recipeExtractTimeout)
 }
 
-func recipeExtractHandler(getenv func(string) string, extract recipeExtractor, timeout time.Duration) http.Handler {
+type mockReservation func(context.Context) (bool, error)
+
+func recipeExtractHandler(getenv func(string) string, reserve mockReservation, extract recipeExtractor, timeout time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -103,12 +104,21 @@ func recipeExtractHandler(getenv func(string) string, extract recipeExtractor, t
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(map[string]any{"mock": true, "error": code})
 		}
-		if id, ok := UserFromContext(r.Context()); !ok || id.Issuer == "" || id.Subject == "" {
+		id, ok := UserFromContext(r.Context())
+		if !ok || id.Issuer == "" || id.Subject == "" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		if getenv("VERCEL_ENV") != "preview" || getenv(RecipeExtractMockFlag) != "1" {
+		issuer, subject := getenv(mockOwnerIssuer), getenv(mockOwnerSubject)
+		if getenv("VERCEL_ENV") != "preview" || getenv(RecipeExtractMockFlag) != "1" ||
+			issuer == "" || subject == "" || strings.TrimSpace(issuer) != issuer || strings.TrimSpace(subject) != subject {
 			fail(http.StatusNotFound, "mock_disabled")
+			return
+		}
+		// Use the same verified identity pair that owns recipes. Neither browser
+		// input nor membership of the application's email list confers ownership.
+		if id.Issuer != issuer || id.Subject != subject {
+			fail(http.StatusForbidden, "mock_forbidden")
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -140,8 +150,25 @@ func recipeExtractHandler(getenv func(string) string, extract recipeExtractor, t
 			fail(http.StatusRequestEntityTooLarge, "too_large")
 			return
 		}
+		if req.Text != RecipeExtractMockFixture {
+			fail(http.StatusUnprocessableEntity, "unrecognized_mock_text")
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
+		if reserve == nil {
+			fail(http.StatusServiceUnavailable, "mock_unavailable")
+			return
+		}
+		allowed, err := reserve(ctx)
+		if err != nil || ctx.Err() != nil {
+			fail(http.StatusServiceUnavailable, "mock_unavailable")
+			return
+		}
+		if !allowed {
+			fail(http.StatusTooManyRequests, "mock_exhausted")
+			return
+		}
 		type outcome struct {
 			res recipeExtractResult
 			err error
