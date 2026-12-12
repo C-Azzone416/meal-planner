@@ -215,7 +215,9 @@ test('the add form shows no outage warning when recipe requests work', async () 
 
 test('cold reload, 503 and retry keep planned groceries and completed prep safe', async () => {
   const dinner = record('Garden dinner')
+  dinner.content.shortName = 'garden'
   dinner.content.ingredients[0].name = 'purple cauliflower'
+  dinner.content.ingredients[3].name = 'garden salt'
   dinner.content.prepAhead[0].text = 'Wash cauliflower'
   database = [dinner]
   const first = mount(`/recipes/${id}`)
@@ -224,6 +226,10 @@ test('cold reload, 503 and retry keep planned groceries and completed prep safe'
   const task = { name: /Wash cauliflower/ }
   await act(() => first.router.navigate('/shopping'))
   fireEvent.click(screen.getByRole('checkbox', grocery))
+  const pantry = () => fireEvent.click(screen.getByRole('button', { name: /Pantry shelf/ }))
+  const salt = () => screen.getByRole('button', { name: 'garden salt running low' })
+  pantry()
+  fireEvent.click(salt())
   await act(() => first.router.navigate('/prep'))
   fireEvent.click(screen.getByRole('checkbox', task))
   first.unmount()
@@ -238,6 +244,11 @@ test('cold reload, 503 and retry keep planned groceries and completed prep safe'
   }
   await screen.findByText(/Partial list/)
   checkIncomplete()
+  fireEvent.click(screen.getByRole('button', { name: 'By meal' }))
+  expect(screen.getByText('Running low. Meal details may be incomplete.')).toBeTruthy()
+  pantry()
+  expect(salt().closest('.sp-row')?.textContent).toContain('Some recipe details are unavailable.')
+  expect(screen.queryByText(/not needed this week|not in any saved recipe/)).toBeNull()
   await act(() => second.router.navigate('/prep'))
   checkIncomplete()
   await act(async () => pending.resolve(json({}, 503)))
@@ -248,6 +259,9 @@ test('cold reload, 503 and retry keep planned groceries and completed prep safe'
   fireEvent.click(screen.getByRole('button', { name: 'Retry loading recipes' }))
   expect((await screen.findByRole('checkbox', grocery) as HTMLInputElement).checked).toBe(true)
   expect(screen.queryByText(/Partial list/)).toBeNull()
+  pantry()
+  expect(salt().closest('.sp-row')?.textContent).toContain('used by: garden')
+  expect(salt().getAttribute('aria-pressed')).toBe('true')
   await act(() => second.router.navigate('/prep'))
   expect((screen.getByRole('checkbox', task) as HTMLInputElement).checked).toBe(true)
   expect(writes()).toHaveLength(0)

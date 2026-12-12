@@ -75,9 +75,11 @@ export function ShoppingPage() {
                   <span className="sp-meals">
                     {item.usedBy.length > 0
                       ? `used by: ${[...new Set(item.usedBy.map((meal) => meal.label))].join(' + ')}`
-                      : item.usedByRecipes.length > 0
-                        ? `not needed this week · in ${item.usedByRecipes.length} saved recipe${item.usedByRecipes.length === 1 ? '' : 's'}`
-                        : 'not in any saved recipe'}
+                      : incomplete
+                        ? 'Some recipe details are unavailable.'
+                        : item.usedByRecipes.length > 0
+                          ? `not needed this week · in ${item.usedByRecipes.length} saved recipe${item.usedByRecipes.length === 1 ? '' : 's'}`
+                          : 'not in any saved recipe'}
                   </span>
                   {item.low && <span className="sp-pantry-note">On your shopping list under Pantry aisle</span>}
                 </div>
@@ -116,7 +118,7 @@ export function ShoppingPage() {
               {shopping.unassigned.length > 0 && (
                 <section className="sp-group sp-section" aria-label="Pantry top-ups">
                   <h2>Pantry top-ups</h2>
-                  <p className="sp-section-note">Running low, and not needed by a dinner this week.</p>
+                  <p className="sp-section-note">{incomplete ? 'Running low. Meal details may be incomplete.' : 'Running low, and not needed by a dinner this week.'}</p>
                   {shopping.unassigned.map((row) => <Row key={row.key} row={row} />)}
                 </section>
               )}
