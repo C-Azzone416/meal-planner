@@ -20,9 +20,15 @@ export function PaperTitle({ words, headingRef }: { words: string[]; headingRef?
 export function PreviewNotice() {
   const remote = useRemoteRecipes()
   const { resetNotice, dismissResetNotice, persistenceStatus } = usePlanner()
+  const saving = persistenceStatus === 'saving'
+  const saved = persistenceStatus === 'saved'
+  const browserNote = saving ? ' only. Saving changes…' : saved ? ' only.' : '. Browser changes are not saved.'
+  const previewNote = saving ? 'saving changes…' : saved ? 'saved in this browser only' : 'changes not saved'
   return (
     <>
-      <p className="preview-notice">{remote ? `Manual recipes save to your account database. Sample recipes, drafts and planning stay in this browser${persistenceStatus === 'saved' ? ' only.' : '; browser changes are not saved.'} Existing browser recipes are not automatically uploaded.` : persistenceStatus === 'saved' ? 'Preview data · saved in this browser only' : 'Preview data · changes not saved'}</p>
+      <p className="preview-notice">{remote
+        ? `Manual recipes save to your account database. Sample recipes, drafts and planning stay in this browser${browserNote} Existing browser recipes are not automatically uploaded.`
+        : `Preview data · ${previewNote}`}</p>
       {resetNotice && (
         <div className="reset-notice" role="status">
           <span>{resetNotice}</span>

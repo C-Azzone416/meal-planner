@@ -94,7 +94,7 @@ function commit(state: PlannerState, nights: Night[], message: string, options: 
   const coalesce =
     options.coalesceKey !== undefined &&
     state.undo?.coalesceKey === options.coalesceKey &&
-    state.undo.progressAfter === state.progress
+    state.undo.progress === state.progress
   const undo = coalesce && state.undo
     ? { ...state.undo, seq, message }
     : {
@@ -103,7 +103,6 @@ function commit(state: PlannerState, nights: Night[], message: string, options: 
         plan: state.plan,
         progress: state.progress,
         coalesceKey: options.coalesceKey,
-        progressAfter: options.coalesceKey === undefined ? undefined : state.progress,
       }
   return {
     ...state,
@@ -306,7 +305,7 @@ export function setServings(state: PlannerState, day: DayIndex, servings: number
   })
 }
 
-/** Restore plan + progress from before the last plan-changing action. One level. */
+/** Restore just the plan. Progress is independent and may have changed more recently. */
 export function undoLast(state: PlannerState): PlannerState {
   const entry = state.undo
   if (!entry) return state
@@ -315,7 +314,6 @@ export function undoLast(state: PlannerState): PlannerState {
     ...state,
     seq,
     plan: { nights: entry.plan.nights, revision: state.plan.revision + 1 },
-    progress: entry.progress,
     proposal: null,
     undo: null,
     status: { seq, kind: 'info', text: `Undone: ${entry.message}` },

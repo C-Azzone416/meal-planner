@@ -38,7 +38,8 @@ export interface LoadResult {
   state: PlannerState
   /** Set when stored data existed but could not be used. */
   resetNotice: string | null
-  readFailed?: boolean
+  /** Exact bytes read on mount. Undefined means the read failed or storage is unavailable. */
+  raw?: string | null
 }
 
 /** Browser storage if usable (access can throw in private modes), else null. */
@@ -56,22 +57,55 @@ export function loadState(storage: StorageLike | null, key = STORAGE_KEY): LoadR
   try {
     raw = storage.getItem(key)
   } catch {
-    return { state: createSeedState(), resetNotice: null, readFailed: true }
+    return { state: createSeedState(), resetNotice: null }
   }
-  if (raw === null) return { state: createSeedState(), resetNotice: null }
+  if (raw === null) return { raw, state: createSeedState(), resetNotice: null }
   const parsed = parsePersisted(raw)
-  if (!parsed) return { state: createSeedState(), resetNotice: RESET_NOTICE }
-  return { state: { ...createSeedState(), ...parsed }, resetNotice: null }
+  if (!parsed) return { raw, state: createSeedState(), resetNotice: RESET_NOTICE }
+  return { raw, state: { ...createSeedState(), ...parsed }, resetNotice: null }
 }
 
-export function saveState(storage: StorageLike | null, state: PersistedState, key = STORAGE_KEY): boolean {
-  if (!storage) return false
-  try {
-    storage.setItem(key, serialize(state))
-    return true
-  } catch {
-    // Quota exceeded or storage disabled: the app keeps working in memory, visibly unsaved.
-    return false
+export type SaveResult = 'saved' | 'failed' | 'unreadable' | 'conflict' | 'unsupported'
+
+/** One writer per provider/account. Always re-read under the same exclusive lock,
+ * including on Retry. Only a successful write advances this tab's baseline. */
+export function createWriter(storage: StorageLike | null, key: string, initial: LoadResult) {
+  let expected = initial.raw
+  return (state: PersistedState, finish: (result: SaveResult) => void) => {
+    let cancelled = false
+    function write(): SaveResult {
+      if (!storage) return 'failed'
+      try {
+        const current = storage.getItem(key)
+        if (expected === undefined && current !== null) return 'unreadable'
+        const next = serialize(state)
+        if (current !== next) {
+          if (current !== (expected ?? null)) return 'conflict'
+          storage.setItem(key, next)
+        }
+        expected = next
+        return 'saved'
+      } catch {
+        return expected === undefined ? 'unreadable' : 'failed'
+      }
+    }
+    try {
+      const locks = globalThis.navigator?.locks
+      if (locks) {
+        void locks.request(key, () => {
+          if (!cancelled) finish(write())
+        }).catch(() => { if (!cancelled) finish('failed') })
+      } else if (storage && storage === defaultStorage() && typeof globalThis.isSecureContext === 'boolean') {
+        // A browser with no Web Locks cannot safely compare and write across tabs.
+        finish('unsupported')
+      } else {
+        // Injected, single-context stores and non-browser environments.
+        finish(write())
+      }
+    } catch {
+      finish('failed')
+    }
+    return () => { cancelled = true }
   }
 }
 

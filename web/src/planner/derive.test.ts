@@ -480,3 +480,20 @@ describe('derivations never throw on ill-formed text', () => {
     expect(() => derivePantry(bad)).not.toThrow()
   })
 })
+
+test('unresolved planned meals protect progress even from stale dismiss and toggle actions', () => {
+  const shopping = 'broccoli|head'
+  const prep = 'gochujang-chicken:marinade'
+  const state = run(cleanSeed(), { type: 'shopping/toggle', key: shopping }, { type: 'prep/toggle', key: prep })
+  const pending = { ...state, recipes: state.recipes.filter((r) => r.id !== 'gochujang-chicken') }
+  expect(deriveShopping(pending).noLongerNeeded).toEqual([])
+  expect(derivePrep(pending).doneNoLongerPlanned).toEqual([])
+  const attempted = run(pending,
+    { type: 'dismiss', kind: 'shopping', key: shopping }, { type: 'shopping/toggle', key: shopping },
+    { type: 'dismiss', kind: 'prep', key: prep }, { type: 'prep/toggle', key: prep },
+  )
+  expect(attempted.progress).toEqual(state.progress)
+  const removed = run(attempted, { type: 'plan/open', day: 1 })
+  expect(deriveShopping(removed).noLongerNeeded[0].key).toBe(shopping)
+  expect(derivePrep(removed).doneNoLongerPlanned[0].key).toBe(prep)
+})

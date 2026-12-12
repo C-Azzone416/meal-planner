@@ -9,6 +9,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -27,7 +28,7 @@ import {
 } from './derive'
 import { uniqueId } from './keys'
 import { deepFreeze } from './immutable'
-import { accountStorageKey, defaultStorage, LEGACY_NOTICE, loadState, saveState, STORAGE_KEY, type StorageLike } from './persist'
+import { accountStorageKey, createWriter, defaultStorage, LEGACY_NOTICE, loadState, STORAGE_KEY, type SaveResult, type StorageLike } from './persist'
 import { seedFrom } from './plan'
 import { type DraftPatch, type PlannerAction, reducer } from './reducer'
 import {
@@ -98,10 +99,11 @@ export interface PlannerActions {
   dismissNoLongerNeeded(kind: 'shopping' | 'prep', key: string): void
 
   // — Undo / status / reset —
-  /** Restore plan + progress from before the last plan-changing action. One level. */
+  /** Restore the previous plan without reverting newer progress. One level. */
   undo(): void
   /** Hide the undo affordance (e.g. after its 10 s window) without restoring anything. */
   dismissUndo(): void
+  setUndoPaused(paused: boolean): void
   clearStatus(): void
   dismissResetNotice(): void
   /** Discard everything and reseed. Pages must confirm first. */
@@ -130,7 +132,7 @@ export interface PlannerData {
   readonly status: DeepReadonly<StatusMessage> | null
   /** Set when stored data was unreadable and the preview was reseeded. */
   readonly resetNotice: string | null
-  readonly persistenceStatus: 'saved' | 'unsaved'
+  readonly persistenceStatus: 'saved' | 'saving' | 'unsaved' | 'conflict'
   readonly persistenceNotice: string | null
   readonly legacyNotice: string | null
 
@@ -169,6 +171,15 @@ export function PlannerProvider(props: PlannerProviderProps) {
   return <PlannerStore key={props.accountId ?? 'test-preview'} {...props} />
 }
 
+const SAVE_NOTICES = {
+  saved: null,
+  saving: null,
+  conflict: 'Another tab changed this planner. Your changes here are not saved. Review and note them before reloading, then reapply them.',
+  unreadable: 'Browser data could not be read. Changes are not saved. Enable browser storage and reload to recover existing data. Unsaved changes will be lost.',
+  failed: 'Changes are not saved. Browser storage may be disabled or full. Keep this page open and retry after freeing space or enabling storage.',
+  unsupported: 'Changes are not saved. Safe saving across tabs requires a secure connection and a browser with Web Locks.',
+}
+
 const NO_EXTERNAL_RECIPES: Recipe[] = []
 
 function PlannerStore({ children, storage, accountId, random = Math.random, externalRecipes = NO_EXTERNAL_RECIPES }: PlannerProviderProps) {
@@ -178,13 +189,15 @@ function PlannerStore({ children, storage, accountId, random = Math.random, exte
   const [legacyNotice] = useState(() => {
     try { return accountId !== undefined && store?.getItem(STORAGE_KEY) !== null && store ? LEGACY_NOTICE : null } catch { return null }
   })
-  const [persistenceStatus, setPersistenceStatus] = useState<'saved' | 'unsaved'>('unsaved')
+  const [write] = useState(() => createWriter(store, storageKey, boot))
   const [saveAttempt, setSaveAttempt] = useState(0)
-  const [readBlocked, setReadBlocked] = useState(boot.readFailed ?? false)
   const [localState, dispatch] = useReducer((local: PlannerState, action: PlannerAction) => {
     if (!externalRecipes.length) return reducer(local, action)
     const remoteIds = new Set(externalRecipes.map((recipe) => recipe.id))
-    const next = reducer({ ...local, recipes: [...local.recipes.filter((recipe) => !remoteIds.has(recipe.id)), ...externalRecipes] }, action)
+    const overlay = [...local.recipes.filter((recipe) => !remoteIds.has(recipe.id)), ...externalRecipes]
+    const next = reducer({ ...local, recipes: overlay }, action)
+    // Transient actions such as expiring Undo must not queue another save.
+    if (next.recipes === overlay) return { ...next, recipes: local.recipes }
     const localRecipes = next.recipes.filter((recipe) => !remoteIds.has(recipe.id))
     // Preserve legacy browser records even if an old custom id happens to equal a hosted UUID.
     localRecipes.push(...local.recipes.filter((recipe) => remoteIds.has(recipe.id)))
@@ -203,29 +216,23 @@ function PlannerStore({ children, storage, accountId, random = Math.random, exte
   }, [state])
 
   const { recipes, drafts, plan, progress, pantryLow, houseRules } = state
-  useEffect(() => {
-    // A failed initial read might hide existing data. Never overwrite that unknown snapshot.
-    let blocked = readBlocked
-    if (blocked) {
-      try {
-        if (store?.getItem(storageKey) === null) blocked = false
-      } catch { /* keep blocked */ }
-    }
-    const saved = !blocked && saveState(store, { recipes: localState.recipes, drafts, plan, progress, pantryLow, houseRules }, storageKey)
-    // Report the synchronous external storage result, rather than optimistic save claims.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setReadBlocked(blocked)
-    setPersistenceStatus(saved ? 'saved' : 'unsaved')
-  }, [store, storageKey, localState.recipes, drafts, plan, progress, pantryLow, houseRules, saveAttempt, readBlocked])
-  const persistenceNotice = persistenceStatus === 'saved' ? null : readBlocked
-    ? 'Browser data could not be read. Changes are not saved. Enable browser storage and reload to recover existing data; unsaved changes will be lost.'
-    : 'Changes are not saved. Browser storage may be disabled or full. Keep this page open and retry after freeing space or enabling storage.'
+  const snapshot = useMemo(
+    () => ({ recipes: localState.recipes, drafts, plan, progress, pantryLow, houseRules }),
+    [localState.recipes, drafts, plan, progress, pantryLow, houseRules],
+  )
+  const [lastSave, setLastSave] = useState<{ snapshot: typeof snapshot; saveAttempt: number; result: SaveResult } | null>(null)
+  useEffect(() => write(snapshot, result => setLastSave({ snapshot, saveAttempt, result })), [write, snapshot, saveAttempt])
+  // Never show the previous snapshot's success while a new write waits for the lock.
+  const saveResult = lastSave?.snapshot === snapshot && lastSave.saveAttempt === saveAttempt ? lastSave.result : 'saving'
+  const persistenceStatus = saveResult === 'saved' || saveResult === 'saving' || saveResult === 'conflict' ? saveResult : 'unsaved'
+  const persistenceNotice = SAVE_NOTICES[saveResult]
 
   const randomRef = useRef(random)
   useEffect(() => {
     randomRef.current = random
   }, [random])
 
+  const [undoPaused, setUndoPaused] = useState(false)
   const actions = useMemo<PlannerActions>(() => {
     // Apply each action to `latest` immediately (the reducer is pure) so that actions returning ids
     // see the effect of earlier calls made in the same tick; then hand it to React.
@@ -273,6 +280,7 @@ function PlannerStore({ children, storage, accountId, random = Math.random, exte
       dismissNoLongerNeeded: (kind, key) => send({ type: 'dismiss', kind, key }),
 
       undo: () => send({ type: 'undo' }),
+      setUndoPaused,
       dismissUndo: () => send({ type: 'undo/dismiss' }),
       clearStatus: () => send({ type: 'status/clear' }),
       dismissResetNotice: () => setResetNotice(null),
@@ -304,6 +312,25 @@ function PlannerStore({ children, storage, accountId, random = Math.random, exte
     () => (state.undo ? { message: state.undo.message, seq: state.undo.seq } : null),
     [state.undo],
   )
+  // Start on the plan change, including changes made outside Week. Only an active
+  // hover/focus on the toast suspends the remaining time.
+  const undoClock = useRef<{ entry: typeof undoInfo; expiresAt: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!undoInfo) {
+      undoClock.current = null
+      return
+    }
+    const now = Date.now()
+    if (undoClock.current?.entry !== undoInfo) undoClock.current = { entry: undoInfo, expiresAt: now + 10_000 }
+    const clock = undoClock.current
+    const remaining = clock.expiresAt - now
+    if (undoPaused && remaining > 0) {
+      return () => { clock.expiresAt = Date.now() + remaining }
+    }
+    const timer = window.setTimeout(actions.dismissUndo, Math.max(0, remaining))
+    return () => window.clearTimeout(timer)
+  }, [actions, undoInfo, undoPaused])
+
   const data = useMemo<PlannerData>(
     () => deepFreeze({
       cookProgressScope,

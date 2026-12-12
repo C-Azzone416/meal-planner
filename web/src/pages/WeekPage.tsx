@@ -12,34 +12,16 @@ import '../styles/week.css'
 // Color belongs to the weekday, not the recipe or its position in the planned list.
 // Text labels remain the primary identifier; the shared palette is a visual cue.
 const dayColors = ['cream', 'rust', 'green', 'gold', 'purple', 'rust', 'green'] as const
-const undoDurationMs = 10_000
-// The provider keeps each undo entry stable across routes, even when sequence numbers are reused.
-const undoDeadlines = new WeakMap<object, number>()
 
 function UndoToast({ onUndo }: { onUndo: () => void }) {
-  const { undoInfo, dismissUndo } = usePlanner()
+  const { undoInfo, setUndoPaused } = usePlanner()
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
   useLayoutEffect(() => {
-    if (!undoInfo) return
-
-    const now = Date.now()
-    const expiresAt = undoDeadlines.get(undoInfo) ?? now + undoDurationMs
-    undoDeadlines.set(undoInfo, expiresAt)
-    const remainingMs = expiresAt - now
-    if (remainingMs <= 0) {
-      dismissUndo()
-      return
-    }
-    if (hovered || focused) {
-      return () => {
-        undoDeadlines.set(undoInfo, Date.now() + remainingMs)
-      }
-    }
-
-    const timer = window.setTimeout(dismissUndo, remainingMs)
-    return () => window.clearTimeout(timer)
-  }, [dismissUndo, focused, hovered, undoInfo])
+    if (!undoInfo || !(hovered || focused)) return
+    setUndoPaused(true)
+    return () => setUndoPaused(false)
+  }, [setUndoPaused, focused, hovered, undoInfo])
 
   return (
     <div

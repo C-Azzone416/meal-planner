@@ -190,18 +190,17 @@ export interface SurpriseProposal {
   tried: string[]
 }
 
-/** One level of undo: the plan + progress as they were before the last plan-changing action. */
+/** One level of undo for plan changes. Later checklist changes survive undo. */
 export interface UndoEntry {
   /** Monotonic; use as a React key / timer reset so a new change restarts the 10 s window. */
   seq: number
   /** Human message, e.g. "Swapped Thursday to Red lentil coconut soup". */
   message: string
   plan: WeekPlan
+  /** Only used to detect intervening changes when coalescing servings. */
   progress: Progress
   /** Used to coalesce repeated servings tweaks on the same night into one undo step. */
   coalesceKey?: string
-  /** `progress` as it was right after the change; if it differs later, coalescing must start a new step. */
-  progressAfter?: Progress
 }
 
 export type StatusKind = 'info' | 'success' | 'warning'

@@ -36,15 +36,15 @@ export function ShoppingPage() {
   const [view, setView] = useState<'list' | 'pantry'>('list')
   const [grouping, setGrouping] = useState<'aisle' | 'meal'>('aisle')
   const lowCount = pantry.filter((item) => item.low).length
-  const { counts, noLongerNeeded } = shopping
-  const empty = counts.total === 0 && noLongerNeeded.length === 0
+  const { incomplete, counts, noLongerNeeded } = shopping
+  const empty = !incomplete && counts.total === 0 && noLongerNeeded.length === 0
 
   return <>
     <FridgePanel className="hero-panel shopping-hero">
       <div>
         <PaperTitle words={['shopping', 'list']} />
         <p className="script-copy">
-          {counts.total === 0 ? 'nothing to buy yet' : `${counts.toBuy} to buy · ${counts.total} items · for this week’s dinners`}
+          {incomplete ? 'Partial list · some planned recipes are unavailable. Your checks are kept.' : counts.total === 0 ? 'nothing to buy yet' : `${counts.toBuy} to buy · ${counts.total} items · for this week’s dinners`}
         </p>
       </div>
       <div className="shopping-controls">
@@ -66,7 +66,7 @@ export function ShoppingPage() {
         <section aria-labelledby="pantry-heading">
           <h2 id="pantry-heading">Pantry shelf</h2>
           <p className="sp-section-note">Staples never go on the list unless you mark them running low. Low items appear under Pantry aisle.</p>
-          {pantry.length === 0 && <p className="empty-state">No pantry staples in your saved recipes yet.</p>}
+          {!incomplete && pantry.length === 0 && <p className="empty-state">No pantry staples in your saved recipes yet.</p>}
           <div className="sp-grid">
             {pantry.map((item) => (
               <div className="sp-row" key={item.key}>
