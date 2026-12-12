@@ -77,7 +77,7 @@ function mountNewRecipe(mode: string) {
       content: JSON.parse(String(init?.body)).content,
     }
     recipes.push(record)
-    return json(record)
+    return json(record, 201)
   })
   const router = createMemoryRouter([{ path: '*', element: <AppRoutes plannerStorage={null} /> }], { initialEntries: ['/recipes/new'] })
   render(<RouterProvider router={router} />)
