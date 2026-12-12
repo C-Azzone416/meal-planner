@@ -6,6 +6,7 @@ import { formatAmount, formatDuration } from '../planner/format'
 import { normalizeUnit } from '../planner/keys'
 import { usePlanner } from '../planner/store'
 import { DAY_NAMES } from '../planner/types'
+import { timerKey } from './cookTimers'
 import { StepTimer } from './StepTimer'
 import '../styles/week.css'
 
@@ -56,7 +57,7 @@ export function CookPage() {
   const isFallback = requestedDay === null && night.day !== today
   const dinnerKey = `${night.day}:${recipe.id}`
   const completed = completedSteps?.get(dinnerKey)
-  const phases: { id: string; title: string; empty: string; steps: { id: string; text: string; detail: ReactNode; timerSeconds: number | null }[] }[] = [
+  const phases: { id: string; title: string; empty: string; steps: { id: string; text: string; detail: ReactNode; timerSeconds: number | null; timerId?: string }[] }[] = [
     {
       id: 'prep-tonight',
       title: 'Prep tonight',
@@ -72,11 +73,12 @@ export function CookPage() {
       id: 'cook-tonight',
       title: 'Cook tonight',
       empty: 'No cooking steps for tonight.',
-      steps: recipe.cookTonight.map(({ id, text, timerSeconds }) => ({
-        id: `cook:${id}`,
-        text,
+      steps: recipe.cookTonight.map(step => ({
+        id: `cook:${step.id}`,
+        text: step.text,
         detail: null,
-        timerSeconds,
+        timerId: timerKey(recipe.id, step),
+        timerSeconds: step.timerSeconds,
       })),
     },
   ]
@@ -136,8 +138,8 @@ export function CookPage() {
                             {step.detail}
                           </span>
                         </label>
-                        {step.timerSeconds !== null && Number.isFinite(step.timerSeconds) && step.timerSeconds > 0 && (
-                          <StepTimer owner={cookProgressScope} recipe={recipe} timerKey={JSON.stringify([night.day, step.id])} seconds={step.timerSeconds} />
+                        {step.timerId && step.timerSeconds !== null && (
+                          <StepTimer id={step.timerId} seconds={step.timerSeconds} />
                         )}
                       </li>
                     ))}

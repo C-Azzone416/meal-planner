@@ -7,6 +7,7 @@ import { PlannerProvider, usePlanner } from '../planner/store'
 import { createSeedState } from '../planner/seed'
 import { serialize } from '../planner/persist'
 import '../styles/app.css'
+import { CookTimers } from './StepTimer'
 import { CookPage } from './CookPage'
 import { WeekPage } from './WeekPage'
 
@@ -19,10 +20,10 @@ function renderPlanner(path = '/week', extraNavigation?: ReactNode) {
     <MemoryRouter initialEntries={[path]}>
       <PlannerProvider storage={null} random={() => 0.25}>
         {extraNavigation}
-        <Routes>
+        <CookTimers><Routes>
           <Route path="/week" element={<WeekPage />} />
           <Route path="/cook" element={<CookPage />} />
-        </Routes>
+        </Routes></CookTimers>
       </PlannerProvider>
     </MemoryRouter>,
   )
@@ -350,7 +351,7 @@ function ResetCookPlanner() {
 test('Cook progress clears immediately when the same browser switches accounts', () => {
   const app = (accountId: string) => (
     <MemoryRouter initialEntries={['/cook?day=1']}>
-      <PlannerProvider accountId={accountId} storage={null}><CookPage /></PlannerProvider>
+      <PlannerProvider accountId={accountId} storage={null}><CookTimers><CookPage /></CookTimers></PlannerProvider>
     </MemoryRouter>
   )
   const view = render(app('account-a'))
