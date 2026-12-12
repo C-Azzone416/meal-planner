@@ -91,6 +91,24 @@ test('retry after a failed empty-store read enables later saves too', () => {
   expect(JSON.parse(fake.data.get(accountStorageKey('account-a'))!).state.plan.nights[5].status).toBe('skipped')
 })
 
+test('opening a second tab leaves valid stored bytes alone until a real edit', () => {
+  const fake = storageFake()
+  const first = mount(fake.storage)
+  act(() => first.result.current.setSkipped(5))
+  const key = accountStorageKey('account-a')
+  const raw = fake.data.get(key)
+  const second = mount(fake.storage)
+  expect(second.result.current.persistenceStatus).toBe('saved')
+  expect(fake.data.get(key)).toBe(raw)
+  act(() => first.result.current.toggleShoppingChecked('broccoli|head'))
+  expect(first.result.current.persistenceStatus).toBe('saved')
+  act(() => second.result.current.togglePantryLow('soy sauce'))
+  expect(second.result.current.persistenceStatus).toBe('conflict')
+  const fresh = mount(fake.storage)
+  expect(fresh.result.current.progress.shoppingChecked['broccoli|head']).toBeDefined()
+  expect(fresh.result.current.plan.nights[5].status).toBe('skipped')
+})
+
 test.each(['shopping', 'pantry'])('%s writes first: a stale tab conflicts before overwrite, even on retry', (first) => {
   const fake = storageFake()
   const queue: (() => void)[] = []

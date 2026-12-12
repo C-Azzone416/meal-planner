@@ -71,6 +71,9 @@ export type SaveResult = 'saved' | 'failed' | 'unreadable' | 'conflict' | 'unsup
  * including on Retry. Only a successful write advances this tab's baseline. */
 export function createWriter(storage: StorageLike | null, key: string, initial: LoadResult) {
   let expected = initial.raw
+  // Parsing rebuilds validated objects and can change JSON property order.
+  // A second tab opening an unchanged plan must leave the first tab's bytes intact.
+  const loaded = initial.raw && !initial.resetNotice ? serialize(initial.state) : null
   return (state: PersistedState, finish: (result: SaveResult) => void) => {
     let cancelled = false
     function write(): SaveResult {
@@ -79,6 +82,7 @@ export function createWriter(storage: StorageLike | null, key: string, initial: 
         const current = storage.getItem(key)
         if (expected === undefined && current !== null) return 'unreadable'
         const next = serialize(state)
+        if (current === initial.raw && expected === current && next === loaded) return 'saved'
         if (current !== next) {
           if (current !== (expected ?? null)) return 'conflict'
           storage.setItem(key, next)
