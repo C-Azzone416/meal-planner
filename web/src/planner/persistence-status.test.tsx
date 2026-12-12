@@ -208,3 +208,23 @@ test('a queued save after unmount cannot overwrite the next session', () => {
   act(() => { for (const save of queue) save() })
   expect(fake.data.size).toBe(0)
 })
+
+test('warns before leaving with a queued checklist edit until the write actually succeeds', () => {
+  const fake = storageFake()
+  const queue: (() => void)[] = []
+  vi.stubGlobal('navigator', { locks: { request: async (_name: string, save: () => void) => { queue.push(save) } } })
+  const tab = mount(fake.storage)
+  const warns = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(warns()).toBe(false)
+  act(() => tab.result.current.togglePrepDone('gochujang-chicken:marinade'))
+  expect(warns()).toBe(true)
+  fake.failWrite(true)
+  act(() => { for (const save of queue.splice(0)) save() })
+  expect(warns()).toBe(true)
+  fake.failWrite(false)
+  act(() => tab.result.current.retryPersistence())
+  act(() => { for (const save of queue.splice(0)) save() })
+  expect(warns()).toBe(false)
+  expect(tab.result.current.persistenceStatus).toBe('saved')
+  tab.unmount()
+})

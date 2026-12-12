@@ -227,6 +227,19 @@ function PlannerStore({ children, storage, accountId, random = Math.random, exte
   const persistenceStatus = saveResult === 'saved' || saveResult === 'saving' || saveResult === 'conflict' ? saveResult : 'unsaved'
   const persistenceNotice = SAVE_NOTICES[saveResult]
 
+  // A reload can beat the Web Locks callback immediately after a checklist tap.
+  // Warn only for edited snapshots. A conflict already has an explicit discard dialog.
+  const [initialSnapshot] = useState(snapshot)
+  useLayoutEffect(() => {
+    if (snapshot === initialSnapshot || persistenceStatus === 'saved' || persistenceStatus === 'conflict') return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [initialSnapshot, snapshot, persistenceStatus])
+
   const randomRef = useRef(random)
   useEffect(() => {
     randomRef.current = random
