@@ -2,9 +2,11 @@
 
 `POST /api/recipe-extract` lets the designated owner exercise **Paste a recipe → Fill recipe form** at `/recipes/new` using one synthetic fixture. No provider, OAuth activation, API key, fallback or billable call is involved. The mock stores only an attempt counter. It never logs pasted text or writes recipes. #116 and any live integration remain separate decisions.
 
-## Server configuration and release gates
+## Candidate build and release gates
 
 Leave the feature off until the exact candidate has cleared trusted source validation, locked CI and independent review, and Caroline has approved a protected private Preview route. Verify deployment protection separately. The Preview environment label alone cannot prove it. Never merge to obtain this evidence.
+
+The approved candidate harness must explicitly select Vite mode `--mode recipe-import-mock` for the web build. This mode contains no account information or credentials. Ordinary builds keep the extraction client disconnected, even on **Fill recipe form**. In mock mode only the exact fixture below can trigger a request. The client accepts a result only when the response includes the boolean `mock: true`. The build mode grants no server access.
 
 The endpoint requires all of the following server-side settings on that protected candidate only. No deployment or settings changes are included here.
 
@@ -22,7 +24,7 @@ The fixed allowance is **three attempts total** for this exercise, including con
 
 ## Contract
 
-Send a POST with `application/json` and body `{"text": "..."}`. Limits are 64 KiB for the body, 8000 characters for the text, 16 KiB for the output and 5 seconds for reservation and extraction. The client makes no retries. Other valid text returns 422 without consuming an attempt. Use this exact fixture.
+Send a POST with `application/json` and body `{"text": "..."}`. Limits are 64 KiB for the body, 8000 characters for the text, 16 KiB for the output and 5 seconds for reservation and extraction. The client makes no retries. The editor rejects any other text locally. A direct API request with different valid text returns 422 without consuming an attempt. Copy this exact fixture without a trailing newline.
 
 ```
 Synthetic Test Pancakes

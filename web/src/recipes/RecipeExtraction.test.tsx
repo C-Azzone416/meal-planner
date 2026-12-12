@@ -4,15 +4,12 @@ import { useContext } from 'react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { useAuth } from '../auth/AuthProvider'
-import { RecipeFormPage } from '../pages/RecipeFormPage'
+import { AppRoutes } from '../App'
 import { RecipeExtractorContext, type RecipeExtractor } from '../pages/recipeImport'
-import { PlannerProvider } from '../planner/store'
-import { recipeClient } from './api'
-import { RemoteRecipesProvider } from './RemoteRecipes'
-import { recipeExtractor, RecipeExtractionProvider } from './RecipeExtraction'
+import { recipeExtractor, RecipeExtractionProvider, recipeExtractMockFixture as fixture } from './RecipeExtraction'
 
 vi.mock('../auth/AuthProvider', () => ({ useAuth: vi.fn() }))
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const ctx = (accountId = 'a1', signal = new AbortController().signal) => ({ signal, accountId })
@@ -20,19 +17,19 @@ const ctx = (accountId = 'a1', signal = new AbortController().signal) => ({ sign
 test('posts only {text} with the account token, once', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ mock: true, recipe: {} }))
   const getToken = vi.fn(async () => 'tok')
-  expect(await recipeExtractor(getToken, vi.fn(), () => true, fetcher)('hello', ctx())).toEqual({ mock: true, recipe: {} })
+  expect(await recipeExtractor(getToken, vi.fn(), () => true, fetcher)(fixture, ctx())).toEqual({ mock: true, recipe: {} })
   expect(getToken).toHaveBeenCalledWith('a1')
   expect(fetcher).toHaveBeenCalledOnce()
   const [url, init] = fetcher.mock.calls[0]
   expect(url).toBe('/api/recipe-extract')
   expect(init?.method).toBe('POST')
-  expect(init?.body).toBe('{"text":"hello"}')
+  expect(init?.body).toBe(JSON.stringify({ text: fixture }))
   expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok')
 })
 
 test('no token means no request', async () => {
   const fetcher = vi.fn<typeof fetch>()
-  await expect(recipeExtractor(async () => null, vi.fn(), () => true, fetcher)('x', ctx())).rejects.toThrow()
+  await expect(recipeExtractor(async () => null, vi.fn(), () => true, fetcher)(fixture, ctx())).rejects.toThrow()
   expect(fetcher).not.toHaveBeenCalled()
 })
 
@@ -43,53 +40,77 @@ test('401 expires the session; disabled/other errors do not, and nothing retries
   const failures = [403, 404, 422, 429, 503]
   for (const status of failures) {
     fetcher.mockResolvedValueOnce(json({}, status))
-    await expect(run('x', ctx())).rejects.toThrow(String(status))
+    await expect(run(fixture, ctx())).rejects.toThrow(String(status))
   }
   expect(expire).not.toHaveBeenCalled()
   fetcher.mockResolvedValueOnce(json({}, 401))
-  await expect(run('x', ctx())).rejects.toThrow('unauthorized')
+  await expect(run(fixture, ctx())).rejects.toThrow('unauthorized')
   expect(expire).toHaveBeenCalledOnce()
   expect(fetcher).toHaveBeenCalledTimes(failures.length + 1)
 })
 
-test('one mock fill preserves existing fields and issues no recipe writes until explicit Save', async () => {
-  const extract = vi.fn<typeof fetch>().mockResolvedValue(json({ mock: true, recipe: {
-    title: 'Synthetic pancakes', servings: 4, activeMinutes: 10, totalMinutes: 20,
+test.each([false, undefined, 'true'])('requires a literal mock marker, rejecting %s', async (mock) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ mock, recipe: {} }))
+  await expect(recipeExtractor(async () => 'synthetic', vi.fn(), () => true, fetcher)(fixture, ctx())).rejects.toThrow('unavailable')
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+function mountNewRecipe(mode: string) {
+  vi.stubEnv('MODE', mode)
+  vi.mocked(useAuth).mockReturnValue({
+    status: 'signed-in', user: { id: 'a1', email: 'synthetic@example.test', emailVerified: true },
+    getAccessToken: async () => 'synthetic', expireSession: vi.fn(),
+  } as unknown as ReturnType<typeof useAuth>)
+  const recipes: unknown[] = []
+  const writes: string[] = []
+  const extract = vi.fn(async () => json({ mock: true, recipe: {
+    title: 'Synthetic Test Pancakes', servings: 4, activeMinutes: 10, totalMinutes: 20,
     ingredients: [{ name: 'flour', quantity: 2, unit: 'cups' }], steps: ['Whisk.'], notes: [],
   } }))
-  vi.stubGlobal('fetch', extract)
-  const getAccessToken = async () => 'synthetic'
-  const expireSession = vi.fn()
-  vi.mocked(useAuth).mockReturnValue({ getAccessToken, expireSession } as unknown as ReturnType<typeof useAuth>)
-  const writes: string[] = []
-  const client = recipeClient(getAccessToken, expireSession, async (_url, init) => {
-    if (!init?.method || init.method === 'GET') return json({ recipes: [], nextCursor: null })
-    writes.push(init.method)
-    return json({
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/recipe-extract') return extract()
+    if (url.startsWith('/api/recipes?') && !init?.method) return json({ recipes, nextCursor: null })
+    writes.push(init?.method ?? 'unknown')
+    const record = {
       id: '11111111-1111-4111-8111-111111111111', revision: 1, status: 'approved', origin: 'manual',
       createdAt: '2026-12-12T00:00:00Z', updatedAt: '2026-12-12T00:00:00Z',
-      content: JSON.parse(String(init.body)).content,
-    })
+      content: JSON.parse(String(init?.body)).content,
+    }
+    recipes.push(record)
+    return json(record)
   })
-  const router = createMemoryRouter([
-    { path: '/recipes/new', element: <RecipeFormPage mode="new" /> },
-    { path: '*', element: <p>Recipe saved</p> },
-  ], { initialEntries: ['/recipes/new'] })
-  render(<RemoteRecipesProvider client={client}><PlannerProvider storage={null}>
-    <RecipeExtractionProvider accountId="a1"><RouterProvider router={router} /></RecipeExtractionProvider>
-  </PlannerProvider></RemoteRecipesProvider>)
+  const router = createMemoryRouter([{ path: '*', element: <AppRoutes plannerStorage={null} /> }], { initialEntries: ['/recipes/new'] })
+  render(<RouterProvider router={router} />)
+  fireEvent.click(screen.getByText('Paste a recipe (optional)'))
+  return { extract, writes }
+}
+
+test.each([
+  ['production', fixture], ['development', fixture], ['preview', fixture],
+  ['recipe-import-mock', fixture + ' '], ['recipe-import-mock', 'Another synthetic recipe'],
+])('signed-in new recipe stays local on Fill for disabled builds or non-fixtures (%s)', async (mode, text) => {
+  const { extract, writes } = mountNewRecipe(mode)
+  fireEvent.change(screen.getByLabelText('Recipe text'), { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fill recipe form' }))
+  await screen.findByText(/Fill recipe is not available/)
+  expect(extract).not.toHaveBeenCalled()
+  expect(writes).toEqual([])
+  expect((screen.getByLabelText('Recipe text') as HTMLTextAreaElement).value).toBe(text)
+})
+
+test('signed-in mock build fills the exact fixture once and writes only on explicit Save', async () => {
+  const { extract, writes } = mountNewRecipe('recipe-import-mock')
   fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Kept title' } })
-  fireEvent.change(screen.getByLabelText('Recipe text'), { target: { value: 'Synthetic pancakes' } })
+  fireEvent.change(screen.getByLabelText('Recipe text'), { target: { value: fixture } })
   expect(extract).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Fill recipe form' }))
   await screen.findByRole('region', { name: 'Review filled recipe' })
   expect(extract).toHaveBeenCalledOnce()
-  expect(extract.mock.calls[0][0]).toBe('/api/recipe-extract')
   expect(screen.getByDisplayValue('Kept title')).toBeTruthy()
   expect(screen.getByDisplayValue('flour')).toBeTruthy()
   expect(writes).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'Save recipe' }))
-  await screen.findByText('Recipe saved')
+  await screen.findByText('Saved.')
   expect(writes).toEqual(['POST'])
   expect(extract).toHaveBeenCalledOnce()
 })
@@ -99,13 +120,13 @@ test('a late 401 after an account switch or abort does not expire the new sessio
   let account = 'a1'
   let resolve!: (r: Response) => void
   const fetcher = vi.fn<typeof fetch>().mockImplementation(() => new Promise((done) => { resolve = done }))
-  const pending = recipeExtractor(async () => 't', expire, (id) => id === account, fetcher)('x', ctx())
+  const pending = recipeExtractor(async () => 't', expire, (id) => id === account, fetcher)(fixture, ctx())
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
   account = 'b2'
   resolve(json({}, 401))
   await expect(pending).rejects.toThrow('stale')
   const controller = new AbortController()
-  const aborted = recipeExtractor(async () => 't', expire, () => true, vi.fn<typeof fetch>().mockImplementation(async () => { controller.abort(); return json({}, 401) }))('x', ctx('a1', controller.signal))
+  const aborted = recipeExtractor(async () => 't', expire, () => true, vi.fn<typeof fetch>().mockImplementation(async () => { controller.abort(); return json({}, 401) }))(fixture, ctx('a1', controller.signal))
   await expect(aborted).rejects.toThrow('stale')
   expect(expire).not.toHaveBeenCalled()
 })
@@ -118,13 +139,13 @@ test('the provider guards the account boundary: a late 401 after an account swit
   let extract!: RecipeExtractor
   const Probe = () => { extract = useContext(RecipeExtractorContext).extract; return null }
   const view = render(<RecipeExtractionProvider accountId="a1"><Probe /></RecipeExtractionProvider>)
-  const first = extract('x', { signal: new AbortController().signal, accountId: 'a1' })
+  const first = extract(fixture, { signal: new AbortController().signal, accountId: 'a1' })
   const firstResult = expect(first).rejects.toThrow('stale')
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   view.rerender(<RecipeExtractionProvider accountId="b2"><Probe /></RecipeExtractionProvider>)
   resolve(json({}, 401))
   await firstResult
-  const second = extract('x', { signal: new AbortController().signal, accountId: 'b2' })
+  const second = extract(fixture, { signal: new AbortController().signal, accountId: 'b2' })
   const secondResult = expect(second).rejects.toThrow('stale')
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
   view.unmount()
