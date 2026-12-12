@@ -21,14 +21,14 @@ export interface MealRef {
   label: string
 }
 
-export type ShoppingRowStatus = 'todo' | 'checked' | 'needs-more'
+export type ShoppingRowStatus = 'todo' | 'checked' | 'needs-more' | 'recheck'
 
 export interface ShoppingRow {
   /** Stable item key: normalised name + '|' + unit. Progress is stored under this. */
   key: string
   name: string
   unit: string
-  /** Total required (scaled + rounded); null for "running low" pantry rows. */
+  /** Total required (scaled + rounded). Null for unspecified amounts and running-low staples. */
   quantity: number | null
   /** Display amount, e.g. "2 lb", "½ bunch", "3", "running low". */
   amount: string
@@ -38,12 +38,12 @@ export interface ShoppingRow {
   mealsLabel: string
   source: 'recipe' | 'pantry-low'
   status: ShoppingRowStatus
-  /** True only when status === 'checked'. A 'needs-more' row renders unchecked. */
+  /** True only when status === 'checked'. Unknown purchases require confirmation. */
   checked: boolean
   checkedQuantity: number | null
   /** For 'needs-more': how much more to buy. */
   shortfall: number | null
-  /** For 'needs-more': "need 1 more lb (you checked 2 lb)". */
+  /** Why this earlier check needs attention. */
   note: string | null
 }
 
@@ -261,9 +261,13 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
     let shortfall: number | null = null
     if (progress) {
       status = 'checked'
-      if (base.quantity !== null && progress.checkedQuantity !== null && base.quantity > progress.checkedQuantity + EPSILON) {
-        status = 'needs-more'
-        shortfall = base.quantity - progress.checkedQuantity
+      if (base.quantity !== null) {
+        if (progress.checkedQuantity === null) {
+          status = 'recheck'
+        } else if (base.quantity > progress.checkedQuantity + EPSILON) {
+          status = 'needs-more'
+          shortfall = base.quantity - progress.checkedQuantity
+        }
       }
     }
     return {
@@ -274,8 +278,9 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
       checked: status === 'checked',
       checkedQuantity: progress?.checkedQuantity ?? null,
       shortfall,
-      note:
-        status === 'needs-more' && shortfall !== null && progress
+      note: status === 'recheck'
+        ? `Previously checked without an amount. Check again to confirm ${formatAmount(base.quantity, base.unit)}.`
+        : status === 'needs-more' && shortfall !== null && progress
           ? `need ${moreLabel(shortfall, base.unit)} (you checked ${formatAmount(progress.checkedQuantity, base.unit)})`
           : null,
     }

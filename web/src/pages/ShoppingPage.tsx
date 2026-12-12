@@ -10,7 +10,7 @@ function Row({ row }: { row: DeepReadonly<ShoppingRow> }) {
   const { toggleShoppingChecked, togglePantryLow } = usePlanner()
   const id = useId()
   const amountId = useId()
-  const cls = `sp-row${row.checked ? ' sp-row--checked' : ''}${row.status === 'needs-more' ? ' sp-row--needs-more' : ''}`
+  const cls = `sp-row${row.checked ? ' sp-row--checked' : ''}${row.status === 'needs-more' || row.status === 'recheck' ? ' sp-row--needs-more' : ''}`
   return (
     <div className={cls}>
       <label className="sp-check" htmlFor={id}>

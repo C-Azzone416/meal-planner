@@ -497,3 +497,34 @@ test('unresolved planned meals protect progress even from stale dismiss and togg
   expect(deriveShopping(removed).noLongerNeeded[0].key).toBe(shopping)
   expect(derivePrep(removed).doneNoLongerPlanned[0].key).toBe(prep)
 })
+
+test.each(['same recipe', 'another meal'])('an unspecified checked item needs confirmation when %s adds a number', (source) => {
+  const seed = cleanSeed()
+  const broccoli = seed.recipes[0].ingredients.find((ingredient) => ingredient.id === 'broccoli')!
+  broccoli.quantity = null
+  const key = shoppingKey('broccoli', 'head')
+  const pantry = pantryLowKey('soy sauce')
+  const unaffected = deriveShopping(seed).rows.find(item => item.key !== key && item.quantity !== null)!.key
+  const checked = run(seed,
+    { type: 'shopping/toggle', key },
+    { type: 'shopping/toggle', key: unaffected },
+    { type: 'pantry/toggleLow', name: 'soy sauce' },
+    { type: 'shopping/toggle', key: pantry },
+  )
+  expect(row(checked, 'broccoli', 'head')).toMatchObject({ checked: true, checkedQuantity: null })
+  const recipe = structuredClone(checked.recipes[source === 'same recipe' ? 0 : 1])
+  if (source === 'same recipe') recipe.ingredients.find((item) => item.id === broccoli.id)!.quantity = 6
+  else recipe.ingredients.push({ ...broccoli, quantity: 6 })
+  const changed = run(checked, { type: 'recipe/update', recipe })
+  expect(row(changed, 'broccoli', 'head')).toMatchObject({
+    status: 'recheck', checked: false, quantity: 6, checkedQuantity: null, shortfall: null,
+  })
+  expect(changed.progress.shoppingChecked[key]).toEqual(checked.progress.shoppingChecked[key])
+  expect(deriveShopping(changed).rows.find((item) => item.key === pantry)).toMatchObject({ checked: true, checkedQuantity: null })
+  const items = deriveShopping(changed).rows
+  expect(items.filter(item => item.status === 'recheck').map(item => item.key)).toEqual([key])
+  expect(items.find(item => item.key === unaffected)?.checked).toBe(true)
+  expect(items.find(item => item.key === key)?.note).toContain('Check again')
+  const confirmed = run(changed, { type: 'shopping/toggle', key })
+  expect(row(confirmed, 'broccoli', 'head')).toMatchObject({ checked: true, checkedQuantity: 6 })
+})
