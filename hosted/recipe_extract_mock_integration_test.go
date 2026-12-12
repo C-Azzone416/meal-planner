@@ -5,7 +5,9 @@ package hosted
 import (
 	"database/sql"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -19,14 +21,27 @@ func TestRecipeExtractSharedPostgresBudget(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(4)
 	other := NewPostgresRecipeStore(db)
+	f := newBearerFixture(t)
+	cfg := f.config()
+	cfg.AllowedEmail = ""
+	cfg.AllowedEmailsJSON = membershipJSON(testAllowedEmail, testOtherEmail)
+	owner := f.token(t, f.claims())
 	var calls atomic.Int32
 	handler := func(s *PostgresRecipeStore) http.Handler {
-		return recipeExtractHandler(previewEnv, s.reserveMockAttempt, countedMock(&calls), recipeExtractTimeout)
+		return RequireUserWithConfig(cfg, recipeExtractHandler(previewEnv, s.reserveMockAttempt, countedMock(&calls), recipeExtractTimeout))
 	}
 	body := fixtureBody(t, RecipeExtractMockFixture)
-	post := func(h http.Handler) int {
-		return extractCall(t, h, "POST", "application/json", body, true).Code
+	request := func(h http.Handler, token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/recipe-extract", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
 	}
+	post := func(h http.Handler) int { return request(h, owner) }
 	if status := post(handler(store)); status != 503 || calls.Load() != 0 {
 		t.Fatalf("missing migration: status %d, calls %d", status, calls.Load())
 	}
@@ -36,6 +51,25 @@ func TestRecipeExtractSharedPostgresBudget(t *testing.T) {
 	}
 	if _, err := store.db.Exec(string(migration)); err != nil {
 		t.Fatal(err)
+	}
+
+	// An allowlisted non-owner, an unlisted identity and no session must
+	// leave all three reservations available to the verified fixture owner.
+	member := f.claims()
+	member["email"], member["sub"] = testOtherEmail, "another-user"
+	unlisted := f.claims()
+	unlisted["email"], unlisted["sub"] = "unlisted@example.invalid", "unlisted-user"
+	for _, tc := range []struct {
+		name, token string
+		status      int
+	}{
+		{"signed out", "", http.StatusUnauthorized},
+		{"unlisted", f.token(t, unlisted), http.StatusUnauthorized},
+		{"allowlisted non-owner", f.token(t, member), http.StatusForbidden},
+	} {
+		if status := request(handler(store), tc.token); status != tc.status || calls.Load() != 0 {
+			t.Fatalf("%s: status %d, calls %d", tc.name, status, calls.Load())
+		}
 	}
 
 	// Concurrent requests hit independent handler instances and connection pools.

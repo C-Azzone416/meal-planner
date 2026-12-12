@@ -212,6 +212,8 @@ func TestRecipeExtractMockOnlyVerifiedOwner(t *testing.T) {
 	cfg.AllowedEmailsJSON = membershipJSON(testAllowedEmail, testOtherEmail)
 	other := f.claims()
 	other["email"], other["sub"] = testOtherEmail, "another-user"
+	unlisted := f.claims()
+	unlisted["email"], unlisted["sub"] = "unlisted@example.invalid", "unlisted-user"
 	sameEmail := f.claims()
 	sameEmail["sub"] = "different-account"
 	for _, tc := range []struct {
@@ -221,6 +223,7 @@ func TestRecipeExtractMockOnlyVerifiedOwner(t *testing.T) {
 		want   int32
 	}{
 		{"signed out", nil, 401, 0},
+		{"unlisted account", unlisted, 401, 0},
 		{"other authorized account", other, 403, 0},
 		{"same email different ID", sameEmail, 403, 0},
 		{"verified owner", f.claims(), 200, 1},
