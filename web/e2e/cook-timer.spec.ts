@@ -8,7 +8,7 @@ async function mockRecipes(page: Page) {
     if (request.method() === 'POST') {
       const content = request.postDataJSON().content
       const now = new Date().toISOString()
-      const record = { id: 'synthetic-recipe', revision: 1, status: 'approved', origin: 'manual', createdAt: now, updatedAt: now, content }
+      const record = { id: '11111111-1111-4111-8111-111111111111', revision: 1, status: 'approved', origin: 'manual', createdAt: now, updatedAt: now, content }
       records.push(record)
       return route.fulfill({ status: 201, json: record })
     }
