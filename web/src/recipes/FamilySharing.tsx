@@ -42,15 +42,15 @@ export function FamilySharing({ recipeId }: { recipeId: string }) {
       const message = error instanceof Error ? error.message : 'Sharing failed.'
       // Only claim "not changed" when the server definitely refused; otherwise the outcome is unknown.
       const refused = error instanceof FamilySharingError && [401, 403, 404, 409].includes(error.status)
-      setPhase({ kind: 'error', text: refused ? `${message} Not changed: this recipe is still ${shared ? 'shared with your Family' : 'private to you'}.` : message })
+      setPhase({ kind: 'error', text: refused ? `${message} Not changed: this recipe is still ${shared ? 'shared with your Family' : 'private to you'}.` : `${message} The outcome is unknown; reload before trying again.` })
     }
   }
   return <section className="rx-sharing" aria-labelledby="rx-sharing-heading">
     <h2 id="rx-sharing-heading">Family sharing</h2>
     <p>{shared ? 'Shared with your Family. Only you can change this.' : 'Private to you. Editing or importing a recipe never shares it.'}</p>
-    <button type="button" className="button button--paper rx-button" disabled={saving} onClick={() => void toggle()}>
+    {(shared || eligible) && <button type="button" className="button button--paper rx-button" disabled={saving} onClick={() => void toggle()}>
       {saving ? 'Saving…' : shared ? 'Stop sharing' : 'Share with Family'}
-    </button>
+    </button>}
     <div role="status">{phase.kind === 'saved' && phase.text}{saving && 'Saving your change…'}</div>
     {phase.kind === 'error' && <p role="alert">{phase.text}</p>}
   </section>

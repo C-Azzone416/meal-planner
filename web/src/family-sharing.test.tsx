@@ -130,6 +130,8 @@ test('a removed publisher can still see and use Stop sharing on a shared recipe'
   fireEvent.click(await screen.findByRole('button', { name: 'Stop sharing' }))
   expect(await screen.findByText('Saved. No longer shared; private to you.')).toBeTruthy()
   expect(JSON.parse(sharingPuts()[0][1]?.body as string)).toEqual({ shared: false, expectedRevision: 1 })
+  // No dead-end Share button for an account that may no longer publish.
+  expect(screen.queryByRole('button', { name: 'Share with Family' })).toBeNull()
 })
 
 test('a browser-only recipe cannot be shared and says to save it first', async () => {
