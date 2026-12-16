@@ -153,3 +153,20 @@ test('viewing or saving an ordinary edit never calls the sharing API write', asy
   expect(sharingPuts()).toHaveLength(0)
   expect(database[0].familyShared).toBeUndefined()
 })
+
+test('the editor shows that a shared recipe is shared, and saving an edit keeps it shared', async () => {
+  probe = eligible
+  database = [record({ familyShared: true })]
+  mount(`/recipes/${id}/edit`)
+  expect(await screen.findByText(/Shared with your Family\. Saving your edits keeps it shared/)).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) => String(url).startsWith('/api/recipes') && init?.method === 'PUT')).toBe(true))
+  expect(sharingPuts()).toHaveLength(0)
+})
+
+test('the editor shows no sharing note for a private recipe', async () => {
+  probe = eligible
+  mount(`/recipes/${id}/edit`)
+  await screen.findByRole('button', { name: 'Save changes' })
+  expect(screen.queryByText(/Shared with your Family/)).toBeNull()
+})
