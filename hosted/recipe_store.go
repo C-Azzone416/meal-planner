@@ -17,7 +17,12 @@ import (
 )
 
 // PostgresRecipeStore never migrates the database. Use a least-privilege runtime role.
-type PostgresRecipeStore struct{ db *sql.DB }
+type PostgresRecipeStore struct {
+	db *sql.DB
+	// family selects the migration-008 column. When false (gate off) the column is
+	// not referenced, so the app keeps working before 008 is applied.
+	family bool
+}
 
 // OpenRecipeStore validates server-only TLS settings and initializes a bounded pool.
 // Connection errors deliberately omit credentials and connection strings.
@@ -34,7 +39,9 @@ func OpenRecipeStore(_ context.Context, databaseURL string) (*PostgresRecipeStor
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(time.Minute)
-	return NewPostgresRecipeStore(db), nil
+	store := NewPostgresRecipeStore(db)
+	store.family = OSFamilySharingConfig().Enabled
+	return store, nil
 }
 func recipeDatabaseURL(raw string) (string, error) {
 	u, err := url.Parse(raw)
@@ -58,8 +65,18 @@ func recipeDatabaseURL(raw string) (string, error) {
 }
 
 // NewPostgresRecipeStore accepts an already configured pool, primarily for tests.
-func NewPostgresRecipeStore(db *sql.DB) *PostgresRecipeStore { return &PostgresRecipeStore{db: db} }
-func (s *PostgresRecipeStore) Close() error                  { return s.db.Close() }
+func NewPostgresRecipeStore(db *sql.DB) *PostgresRecipeStore {
+	return &PostgresRecipeStore{db: db, family: true}
+}
+
+// recipeColumns lists the selected columns; family_group_id only when enabled.
+func (s *PostgresRecipeStore) recipeColumns() string {
+	if s.family {
+		return recipeColumnsBase + `, family_group_id`
+	}
+	return recipeColumnsBase + `, NULL::text`
+}
+func (s *PostgresRecipeStore) Close() error { return s.db.Close() }
 
 // beginRecipeTx bounds every operation without sending unsupported startup
 // parameters to Neon/PgBouncer. SET LOCAL is transaction-scoped, so settings
@@ -105,7 +122,7 @@ func validRecipeOwner(o RecipeOwner) bool {
 	return o.Issuer != "" && len(o.Issuer) <= 2048 && o.Subject != "" && len(o.Subject) <= 512
 }
 
-const recipeColumns = `id::text, revision, status, origin, created_at, updated_at, content, family_group_id`
+const recipeColumnsBase = `id::text, revision, status, origin, created_at, updated_at, content`
 
 type recipeScanner interface{ Scan(...any) error }
 
@@ -170,7 +187,7 @@ func (s *PostgresRecipeStore) Create(ctx context.Context, o RecipeOwner, key str
 	if e != nil {
 		return z, false, e
 	}
-	saved, e := scanRecipe(tx.QueryRowContext(ctx, `INSERT INTO meal_planner.recipes (id,owner_issuer,owner_subject,status,origin,content) VALUES ($1,$2,$3,'approved','manual',$4) RETURNING `+recipeColumns, id, o.Issuer, o.Subject, string(body)))
+	saved, e := scanRecipe(tx.QueryRowContext(ctx, `INSERT INTO meal_planner.recipes (id,owner_issuer,owner_subject,status,origin,content) VALUES ($1,$2,$3,'approved','manual',$4) RETURNING `+s.recipeColumns(), id, o.Issuer, o.Subject, string(body)))
 	if e != nil {
 		return z, false, e
 	}
@@ -196,7 +213,7 @@ func (s *PostgresRecipeStore) Get(ctx context.Context, o RecipeOwner, id string)
 		return RecipeEnvelope{}, err
 	}
 	defer tx.Rollback()
-	result, err := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+recipeColumns+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual'`, o.Issuer, o.Subject, id))
+	result, err := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+s.recipeColumns()+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual'`, o.Issuer, o.Subject, id))
 	if err != nil {
 		return RecipeEnvelope{}, err
 	}
@@ -210,7 +227,7 @@ func (s *PostgresRecipeStore) List(ctx context.Context, o RecipeOwner, after str
 		return nil, "", errors.New("invalid recipe page")
 	}
 	// Stable ID ordering across edits; pagination is not a snapshot of concurrent inserts.
-	q := `SELECT ` + recipeColumns + ` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND status='approved' AND origin='manual'`
+	q := `SELECT ` + s.recipeColumns() + ` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND status='approved' AND origin='manual'`
 	args := []any{o.Issuer, o.Subject, limit + 1}
 	if after != "" {
 		q += ` AND id>$4::uuid`
@@ -271,7 +288,7 @@ func (s *PostgresRecipeStore) Update(ctx context.Context, o RecipeOwner, id stri
 		return z, e
 	}
 	defer tx.Rollback()
-	current, e := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+recipeColumns+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual' FOR UPDATE`, o.Issuer, o.Subject, id))
+	current, e := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+s.recipeColumns()+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual' FOR UPDATE`, o.Issuer, o.Subject, id))
 	if e != nil {
 		return z, e
 	}
@@ -295,7 +312,7 @@ func (s *PostgresRecipeStore) Update(ctx context.Context, o RecipeOwner, id stri
 	if current.Revision != expected || current.Status != "approved" || current.Origin != "manual" {
 		return z, ErrRecipeConflict
 	}
-	saved, e := scanRecipe(tx.QueryRowContext(ctx, `UPDATE meal_planner.recipes SET content=$4,revision=revision+1,updated_at=clock_timestamp() WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND revision=$5 RETURNING `+recipeColumns, o.Issuer, o.Subject, id, string(body), expected))
+	saved, e := scanRecipe(tx.QueryRowContext(ctx, `UPDATE meal_planner.recipes SET content=$4,revision=revision+1,updated_at=clock_timestamp() WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND revision=$5 RETURNING `+s.recipeColumns(), o.Issuer, o.Subject, id, string(body), expected))
 	if e != nil {
 		return z, e
 	}
@@ -324,6 +341,9 @@ func (s *PostgresRecipeStore) SetFamilyShare(ctx context.Context, o RecipeOwner,
 	if expected < 1 {
 		return z, ErrRecipeConflict
 	}
+	if !s.family {
+		return z, errors.New("family sharing is not enabled")
+	}
 	if len(groupID) > 200 {
 		return z, errors.New("invalid family group")
 	}
@@ -332,7 +352,7 @@ func (s *PostgresRecipeStore) SetFamilyShare(ctx context.Context, o RecipeOwner,
 		return z, e
 	}
 	defer tx.Rollback()
-	current, e := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+recipeColumns+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual' FOR UPDATE`, o.Issuer, o.Subject, id))
+	current, e := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+s.recipeColumns()+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual' FOR UPDATE`, o.Issuer, o.Subject, id))
 	if e != nil {
 		return z, e
 	}
@@ -343,7 +363,7 @@ func (s *PostgresRecipeStore) SetFamilyShare(ctx context.Context, o RecipeOwner,
 	if groupID != "" {
 		group = groupID
 	}
-	saved, e := scanRecipe(tx.QueryRowContext(ctx, `UPDATE meal_planner.recipes SET family_group_id=$4::text,family_shared_at=CASE WHEN $4::text IS NULL THEN NULL ELSE clock_timestamp() END,revision=revision+1,updated_at=clock_timestamp() WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND revision=$5 RETURNING `+recipeColumns, o.Issuer, o.Subject, id, group, expected))
+	saved, e := scanRecipe(tx.QueryRowContext(ctx, `UPDATE meal_planner.recipes SET family_group_id=$4::text,family_shared_at=CASE WHEN $4::text IS NULL THEN NULL ELSE clock_timestamp() END,revision=revision+1,updated_at=clock_timestamp() WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND revision=$5 RETURNING `+s.recipeColumns(), o.Issuer, o.Subject, id, group, expected))
 	if e != nil {
 		return z, e
 	}

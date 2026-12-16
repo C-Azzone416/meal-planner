@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useRemoteRecipes } from './RemoteRecipes'
+import { FamilySharingError } from './sharingClient'
 
 type Phase = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; text: string } | { kind: 'error'; text: string }
 
@@ -18,8 +19,10 @@ export function FamilySharing({ recipeId }: { recipeId: string }) {
     if (sharing) void sharing.eligibility().then((ok) => { if (live) setEligible(ok) })
     return () => { live = false }
   }, [sharing])
-  if (!remote || !sharing || !eligible) return null
+  if (!remote || !sharing) return null
   const record = remote.records.find((item) => item.id === recipeId)
+  // A shared recipe always shows Stop sharing, even if the owner is no longer a publisher.
+  if (!eligible && record?.familyShared !== true && phase.kind === 'idle') return null
   if (!record) {
     return <section className="rx-sharing" aria-labelledby="rx-sharing-heading">
       <h2 id="rx-sharing-heading">Family sharing</h2>
@@ -36,7 +39,10 @@ export function FamilySharing({ recipeId }: { recipeId: string }) {
       await sharing.setShared(record.id, target, record.revision)
       setPhase({ kind: 'saved', text: target ? 'Saved. Shared with your Family.' : 'Saved. No longer shared; private to you.' })
     } catch (error) {
-      setPhase({ kind: 'error', text: `${error instanceof Error ? error.message : 'Sharing failed.'} Not changed: this recipe is still ${shared ? 'shared with your Family' : 'private to you'}.` })
+      const message = error instanceof Error ? error.message : 'Sharing failed.'
+      // Only claim "not changed" when the server definitely refused; otherwise the outcome is unknown.
+      const refused = error instanceof FamilySharingError && [401, 403, 404, 409].includes(error.status)
+      setPhase({ kind: 'error', text: refused ? `${message} Not changed: this recipe is still ${shared ? 'shared with your Family' : 'private to you'}.` : message })
     }
   }
   return <section className="rx-sharing" aria-labelledby="rx-sharing-heading">

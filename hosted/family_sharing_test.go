@@ -294,3 +294,18 @@ func TestOrdinaryRecipeWritesNeverTouchSharingColumns(t *testing.T) {
 		t.Fatal("sharing columns written outside SetFamilyShare")
 	}
 }
+
+// With the gate off the store must not reference the 008 column, so the app keeps
+// working on a database where 008 has not been applied yet.
+func TestStoreOmitsFamilyColumnWhenGateOff(t *testing.T) {
+	off := &PostgresRecipeStore{}
+	if strings.Contains(off.recipeColumns(), "family_group_id") {
+		t.Fatal(off.recipeColumns())
+	}
+	if _, err := off.SetFamilyShare(context.Background(), famOwner, recipeTestID, 1, famGroup); err == nil {
+		t.Fatal("must refuse when family sharing is off")
+	}
+	if !strings.Contains((&PostgresRecipeStore{family: true}).recipeColumns(), "family_group_id") {
+		t.Fatal("enabled store must select the column")
+	}
+}

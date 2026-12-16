@@ -119,7 +119,17 @@ test('a stale edit or server error shows an error and keeps the recipe private',
   putSharing = () => json({}, 500)
   fireEvent.click(screen.getByRole('button', { name: 'Share with Family' }))
   await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/could not be confirmed/))
+  expect(screen.getByRole('alert').textContent).not.toMatch(/Not changed/)
   expect(screen.getByRole('button', { name: 'Share with Family' })).toBeTruthy()
+})
+
+test('a removed publisher can still see and use Stop sharing on a shared recipe', async () => {
+  probe = () => json({ eligible: false })
+  database = [record({ familyShared: true })]
+  mount(`/recipes/${id}`)
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop sharing' }))
+  expect(await screen.findByText('Saved. No longer shared; private to you.')).toBeTruthy()
+  expect(JSON.parse(sharingPuts()[0][1]?.body as string)).toEqual({ shared: false, expectedRevision: 1 })
 })
 
 test('a browser-only recipe cannot be shared and says to save it first', async () => {
