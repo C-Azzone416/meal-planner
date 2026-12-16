@@ -62,3 +62,15 @@ Use synthetic recipes only. Record evidence privately against the exact commit, 
 - Existing local planner/MCP behavior, auth gates and deployment protection remain intact.
 
 Only after these checks and the separate release approval should Production setup be considered. PostgreSQL integration tests run against a disposable local/CI database, not Neon; they do not count as live-provider acceptance.
+
+## Family sharing pilot (default off)
+
+Recipes are **private** unless their owner explicitly shares one saved recipe. Migration `hosted/migrations/008_recipe_family_sharing.sql` is additive: it adds nullable `family_group_id` and `family_shared_at` (a pair constraint keeps them in step) and records version 8. Every existing, new and imported row stays NULL (private). Ordinary create and edit SQL never writes these columns; only `SetFamilyShare` does. Apply it privately and separately, like 001; this repo change does not apply it anywhere. Number 008 leaves 007 to the importer work.
+
+`/api/recipe-sharing` (`GET` eligibility, `PUT ?id=` with `{shared, expectedRevision}`) is controlled only by server configuration, never request input:
+
+- `MEAL_FAMILY_SHARING_ENABLED` must be exactly `true`; otherwise every call returns 404 and the UI shows nothing.
+- `MEAL_FAMILY_SHARING_PUBLISHERS`: JSON array of `{"issuer","subject"}` verified immutable identities (never email). Only these owners can share.
+- `MEAL_FAMILY_SHARING_GROUP_ID`: the one Family group (`[A-Za-z0-9][A-Za-z0-9._:-]{0,199}`). A missing or invalid group or empty allowlist fails closed with 503.
+
+Only the owner of a saved recipe can change it (anyone else gets the same 404 as a missing recipe). A stale `expectedRevision` returns 409 and changes nothing; each change bumps the revision. Stopping sharing needs the gate and ownership but not the allowlist, so a removed publisher can still withdraw. Nothing in this slice reads or writes any other service; consuming `family_group_id` elsewhere is out of scope.

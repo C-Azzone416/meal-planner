@@ -105,14 +105,15 @@ func validRecipeOwner(o RecipeOwner) bool {
 	return o.Issuer != "" && len(o.Issuer) <= 2048 && o.Subject != "" && len(o.Subject) <= 512
 }
 
-const recipeColumns = `id::text, revision, status, origin, created_at, updated_at, content`
+const recipeColumns = `id::text, revision, status, origin, created_at, updated_at, content, family_group_id`
 
 type recipeScanner interface{ Scan(...any) error }
 
 func scanRecipe(row recipeScanner) (RecipeEnvelope, error) {
 	var r RecipeEnvelope
 	var b []byte
-	e := row.Scan(&r.ID, &r.Revision, &r.Status, &r.Origin, &r.CreatedAt, &r.UpdatedAt, &b)
+	var group sql.NullString
+	e := row.Scan(&r.ID, &r.Revision, &r.Status, &r.Origin, &r.CreatedAt, &r.UpdatedAt, &b, &group)
 	if errors.Is(e, sql.ErrNoRows) {
 		return r, ErrRecipeNotFound
 	}
@@ -122,6 +123,7 @@ func scanRecipe(row recipeScanner) (RecipeEnvelope, error) {
 	// Canonical UTC keeps fresh SQL results and JSON retry receipts identical.
 	r.CreatedAt = r.CreatedAt.UTC()
 	r.UpdatedAt = r.UpdatedAt.UTC()
+	r.FamilyShared = group.Valid
 	e = json.Unmarshal(b, &r.Content)
 	return r, e
 }
@@ -311,4 +313,45 @@ func (s *PostgresRecipeStore) Update(ctx context.Context, o RecipeOwner, id stri
 	return saved, nil
 }
 
+// SetFamilyShare sets or clears only the Family binding of one saved recipe owned by
+// o. groupID "" clears it. The revision check and owner match are in the UPDATE itself,
+// so a stale or foreign request changes nothing. Content is never touched.
+func (s *PostgresRecipeStore) SetFamilyShare(ctx context.Context, o RecipeOwner, id string, expected int64, groupID string) (RecipeEnvelope, error) {
+	var z RecipeEnvelope
+	if !validRecipeOwner(o) || !validRecipeUUID(id) {
+		return z, ErrRecipeNotFound
+	}
+	if expected < 1 {
+		return z, ErrRecipeConflict
+	}
+	if len(groupID) > 200 {
+		return z, errors.New("invalid family group")
+	}
+	tx, e := s.beginRecipeTx(ctx, false)
+	if e != nil {
+		return z, e
+	}
+	defer tx.Rollback()
+	current, e := scanRecipe(tx.QueryRowContext(ctx, `SELECT `+recipeColumns+` FROM meal_planner.recipes WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND status='approved' AND origin='manual' FOR UPDATE`, o.Issuer, o.Subject, id))
+	if e != nil {
+		return z, e
+	}
+	if current.Revision != expected {
+		return z, ErrRecipeConflict
+	}
+	var group any
+	if groupID != "" {
+		group = groupID
+	}
+	saved, e := scanRecipe(tx.QueryRowContext(ctx, `UPDATE meal_planner.recipes SET family_group_id=$4::text,family_shared_at=CASE WHEN $4::text IS NULL THEN NULL ELSE clock_timestamp() END,revision=revision+1,updated_at=clock_timestamp() WHERE owner_issuer=$1 AND owner_subject=$2 AND id=$3 AND revision=$5 RETURNING `+recipeColumns, o.Issuer, o.Subject, id, group, expected))
+	if e != nil {
+		return z, e
+	}
+	if e = tx.Commit(); e != nil {
+		return z, e
+	}
+	return saved, nil
+}
+
 var _ RecipeRepository = (*PostgresRecipeStore)(nil)
+var _ FamilyShareRepository = (*PostgresRecipeStore)(nil)
