@@ -26,7 +26,7 @@ func TestSubprocessRequestIDBoundary(t *testing.T) {
 		{`2e0`, false}, {`1E+0`, false}, {`1.5`, false},
 		{`9007199254740992`, false}, {`9007199254740993`, false},
 		{`-9007199254740992`, false}, {`9223372036854775807`, false},
-		{`1e309`, false},
+		{`1e309`, false}, {`9007199254740994`, false}, {`1.0`, false}, {`1e0`, false},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
