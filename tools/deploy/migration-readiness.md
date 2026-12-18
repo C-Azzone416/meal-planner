@@ -139,3 +139,26 @@ Migration 008 adds `family_group_id`, `family_shared_at` and two checks to `meal
 It names no draft object and the draft grants name no recipe or feedback object, so neither side changes the other's
 snapshot. `migration-readiness.test.mjs` asserts these facts. Regenerating with `generate-readiness-baseline.mjs` on a
 disposable PostgreSQL 18 would replace the composite with a true observation and should reproduce it.
+
+## Inventory update for 009 (static source inventory only; not a regeneration, not a live proof)
+
+`hosted/migrations/009_recipe_extract_mock.sql` creates the private-Preview recipe-extraction mock budget table
+`meal_planner.recipe_extract_mock_budget` and one `meal_planner.schema_migrations` row (version 9). It was renumbered from
+an earlier unreviewed `007` name, which this inventory rejects and still rejects (an explicit test keeps `007` unknown).
+The renumbering is not a workaround for any prohibition: nothing here applies 007 or 009 anywhere, no workflow runs it,
+and no runtime grant is added. Adding it was done by hand, without a database, generator or live catalog:
+
+- `additionalMigrations` gains `009` only. It is not a readiness component; `relations.recipes` keeps its four relations.
+- `readiness-migration-hashes.json`, the inventory inside `readiness-baseline-pg18.json`, and
+  `fixtures/readiness-cli-inventory.json` gain exactly the new file entry (the fixture its exact bytes). The inventory
+  sha256 changes from `e94418e3d0103160b0d44e05b0326057297188c248e8a0386ab218a0c1b249f8` (six files) to
+  `938beb1fc8b2dfcd3794d7e20b1435c360f00e840a665e674c624ccd8a6576ab` (seven files). Every other byte of the baseline
+  (`components`, `inspector`, `postgresMajor`, `version`) is unchanged, and the six existing file hashes are unchanged.
+- The baseline remains the composite fixture described above, not a new PostgreSQL 18 observation. By inspection (not
+  observation) a regeneration should still reproduce the same components: 009 creates no object in any component policy,
+  and it grants nothing, so the runtime role keeps no access to the budget table (`unrelatedAccess` stays `[]`).
+  Default privileges and live catalog behavior of a target database are unproven here.
+- `check-migration-readiness.sh`, the inspector SQL, `verifyObservation` and the forbidden-privilege checks are unchanged.
+  Inventory membership binds a file hash only. It is not evidence that 009 was applied and not an approval to apply it.
+  A runtime `SELECT, UPDATE` grant on the budget table is deliberately absent; it would make `unrelatedAccess` non-empty for
+  the recipes component and needs a separate reviewed policy and owner approval.
