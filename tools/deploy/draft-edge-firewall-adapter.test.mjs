@@ -137,6 +137,35 @@ for(const [name,condition] of [
  assert.throws(()=>verifyDraftEdgeFirewallEvidence(result.evidence,result.sha256,approved,now+1))
 })
 
+// A negated operator matches everything EXCEPT its values. It can be proved disjoint from the guarded request only
+// when it excludes that request's EXACT bytes; a case-folded match would falsely prove a bypass rule disjoint.
+for(const [name,condition] of [
+ ['method neq lowercase post',{type:'method',op:'neq',value:'post'}],
+ ['environment neq uppercase PREVIEW',{type:'environment',op:'neq',value:'PREVIEW'}],
+ ['path ninc uppercase target paths',{type:'path',op:'ninc',value:['/API/DRAFT-PAIRINGS','/API/DRAFT-PAIRINGS/POLL']}],
+ ['path ninc mixed-case poll path only differs',{type:'path',op:'ninc',value:['/api/draft-pairings','/api/draft-pairings/POLL']}],
+ ['path ninc excludes only one target path',{type:'path',op:'ninc',value:['/api/draft-pairings']}],
+ ['method ninc uppercase-folded list without exact POST',{type:'method',op:'ninc',value:['Post','GET']}],
+])test(`negated operator needs an exact case-sensitive match to prove disjoint: ${name}`,async()=>{
+ const rule={...expectedRule(),id:'other',name:'other-bypass',action:{mitigate:{action:'bypass'}},conditionGroup:[{conditions:[condition]}]}
+ const result=await inspectDraftEdgeFirewall(approved,requestFor({rules:[rule]}),now)
+ assert.deepEqual(JSON.parse(result.evidence).otherIntersectingRules,[{action:'bypass'}])
+ assert.throws(()=>verifyDraftEdgeFirewallEvidence(result.evidence,result.sha256,approved,now+1))
+})
+
+for(const [name,condition] of [
+ ['method neq exact POST',{type:'method',op:'neq',value:'POST'}],
+ ['environment neq exact preview',{type:'environment',op:'neq',value:'preview'}],
+ ['path ninc exact target paths',{type:'path',op:'ninc',value:['/api/draft-pairings/poll','/api/draft-pairings']}],
+ ['path ninc exact target paths plus another',{type:'path',op:'ninc',value:['/api/draft-pairings','/api/other','/api/draft-pairings/poll']}],
+ ['method ninc containing exact POST',{type:'method',op:'ninc',value:['GET','POST']}],
+])test(`negated operator with the exact value is provably disjoint (control): ${name}`,async()=>{
+ const rule={...expectedRule(),id:'other',name:'other-bypass',action:{mitigate:{action:'bypass'}},conditionGroup:[{conditions:[condition]}]}
+ const result=await inspectDraftEdgeFirewall(approved,requestFor({rules:[rule]}),now)
+ assert.deepEqual(JSON.parse(result.evidence).otherIntersectingRules,[])
+ assert.deepEqual(verifyDraftEdgeFirewallEvidence(result.evidence,result.sha256,approved,now+1),{rules:draftEdgeRules,otherIntersectingRules:[],bypasses:[]})
+})
+
 for(const [name,mutate] of [
  ['missing rule',()=>({rule:{...expectedRule(),name:'other'}})],
  ['disabled firewall',()=>({enabled:false})],
