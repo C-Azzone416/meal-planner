@@ -13,7 +13,7 @@ while IFS= read -r -d '' binary; do
   go version -m "$binary" > "$work/metadata" || exit "$?"
   first=''
   IFS= read -r first < "$work/metadata" || [[ -n "$first" ]]
-  [[ "$first" =~ go1\.26\.11$ ]] || { echo 'Compiled Go version does not match required go1.26.11' >&2; exit 1; }
+  [[ "$first" =~ go1\.26\.12$ ]] || { echo 'Compiled Go version does not match required go1.26.12' >&2; exit 1; }
   go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary "$binary" || exit "$?"
   count=$((count + 1))
 done < "$work/binaries"
