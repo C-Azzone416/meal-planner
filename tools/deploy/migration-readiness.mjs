@@ -17,6 +17,7 @@ export const additionalMigrations = Object.freeze({
  draftPairing: 'hosted/migrations/005_draft_pairing.sql',
  draftReview: 'hosted/migrations/006_draft_review_workflow.sql',
  recipeFamilySharing: 'hosted/migrations/008_recipe_family_sharing.sql',
+ recipeExtractMockBudget: 'hosted/migrations/009_recipe_extract_mock.sql',
 })
 // Every reviewed migration the inventory must contain exactly: the component migrations plus the additional ones.
 export const migrationFiles = Object.freeze([
