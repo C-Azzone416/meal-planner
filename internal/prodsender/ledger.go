@@ -126,6 +126,9 @@ func (l *Ledger) Update(ctx context.Context, next ledgerRecord) error {
 		if readErr != nil || cur.OperationKey != next.OperationKey || cur.Scope != next.Scope {
 			return ErrUnavailable
 		}
+		if cur.State == "saved" && next.State != "saved" {
+			return ErrUnavailable // monotonic: a saved receipt is never overwritten
+		}
 		next.Version = ledgerVersion
 		next.UpdatedAt = l.now().UTC().Truncate(time.Second)
 		return l.write(path, next)

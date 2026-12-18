@@ -377,3 +377,44 @@ func TestPreviewGrantIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHardeningFromReview(t *testing.T) {
+	// case-variant duplicate key, relative ConfigDir, .invalid / PLACEHOLDER pins
+	if !hasDuplicateKeys([]byte(`{"enabled":false,"Enabled":true}`)) {
+		t.Fatal("case-variant duplicate accepted")
+	}
+	if _, err := enable(context.Background(), gates{true, true}, fakePin, Options{ConfigDir: "rel", DataDir: t.TempDir(), Credential: newMemoryStore(fakePin)}, nil); err == nil {
+		t.Fatal("relative ConfigDir accepted")
+	}
+	for _, o := range []string{"https://x.invalid", "https://PLACEHOLDER.example.test"} {
+		if (pin{origin: o, verified: true}).usable() {
+			t.Fatalf("%s usable", o)
+		}
+	}
+	// saved ledger record is never downgraded
+	l, _ := openLedger(fakePin, t.TempDir())
+	sc := ledgerScope{ProductionEnvironment, fakeOrigin, testBinding, "drf_0123456789abcdefabcd", 1, strings.Repeat("c", 64)}
+	rec, _ := l.Begin(context.Background(), sc)
+	rec.State = "saved"
+	if err := l.Update(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	rec.State = "pending"
+	if l.Update(context.Background(), rec) == nil {
+		t.Fatal("saved record was downgraded")
+	}
+	// poll receipt echoing a different intent id is refused
+	local := testDraft(1)
+	sub := time.Now().UTC().Format(time.RFC3339)
+	d := &queueDoer{responses: []*http.Response{
+		jsonResponse(201, pendingBody(1, hashOf(t, local))),
+		jsonResponse(200, `{"api_version":"draft-intent-v1","state":"approved","intent":{"id":"44444444-4444-4444-8444-444444444444","state":"approved"},"receipt":{"receipt_id":"`+testReceipt+`","draft_id":"`+testHosted+`","accepted_revision":1,"submitted_at":"`+sub+`"}}`),
+	}}
+	c, _, _ := newTestClient(t, d)
+	if _, err := c.Send(context.Background(), local, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(context.Background(), local, 1); !errors.Is(err, ErrInvalidResponse) {
+		t.Fatalf("foreign intent id accepted: %v", err)
+	}
+}

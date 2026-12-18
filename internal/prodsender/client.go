@@ -224,9 +224,13 @@ func (c *Client) pollIntent(ctx context.Context, credential Credential, record l
 	}
 	if decodeResponse(response, &d) != nil || d.APIVersion != "draft-intent-v1" || d.Receipt == nil ||
 		!uuidPattern.MatchString(d.Receipt.ReceiptID) || !uuidPattern.MatchString(d.Receipt.DraftID) ||
-		d.Receipt.AcceptedRevision != record.Scope.Revision || d.Receipt.SubmittedAt.IsZero() {
+		d.Receipt.AcceptedRevision != record.Scope.Revision || d.Receipt.SubmittedAt.IsZero() ||
+		(d.Intent != nil && d.Intent.ID != record.IntentID) {
 		return SendResult{}, ErrInvalidResponse
 	}
+	// NOTE: the poll receipt carries no content hash, so this path binds the
+	// revision and (when echoed) the intent ID only; the content hash was bound
+	// when the intent was created. A server-side echo would close this fully.
 	record.State, record.ReceiptID, record.HostedDraftID = "saved", d.Receipt.ReceiptID, d.Receipt.DraftID
 	if c.ledger.Update(ctx, record) != nil {
 		return SendResult{}, ErrUnavailable

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/C-Azzone416/meal-planner/internal/core/draft"
@@ -56,11 +57,21 @@ var compiledPin = pin{origin: ProductionOrigin, verified: originVerified}
 
 func (p pin) usable() bool {
 	u, err := url.Parse(p.origin)
-	return p.verified && err == nil && u.Scheme == "https" && u.Host != "" && u.Path == "" &&
-		u.RawQuery == "" && u.Fragment == "" && u.User == nil && u.Port() == "" && p.origin == "https://"+u.Host
+	if !p.verified || err != nil || u == nil {
+		return false
+	}
+	return !strings.HasSuffix(strings.ToLower(u.Hostname()), ".invalid") &&
+		!strings.Contains(strings.ToUpper(p.origin), "PLACEHOLDER") &&
+		u.Scheme == "https" && u.Host != "" && u.Path == "" && u.RawQuery == "" && u.Fragment == "" &&
+		u.User == nil && u.Port() == "" && p.origin == "https://"+u.Host
 }
 
-func (p pin) host() string { u, _ := url.Parse(p.origin); return u.Host }
+func (p pin) host() string {
+	if u, err := url.Parse(p.origin); err == nil {
+		return u.Host
+	}
+	return ""
+}
 
 // fingerprint is diagnostic only; it is never a source of the origin.
 func (p pin) fingerprint() string {

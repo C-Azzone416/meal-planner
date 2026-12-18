@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Config is the non-secret enablement file. There is deliberately no origin or
@@ -72,6 +73,7 @@ func hasDuplicateKeys(raw []byte) bool {
 	for dec.More() {
 		k, err := dec.Token()
 		key, ok := k.(string)
+		key = strings.ToLower(key) // encoding/json matches keys case-insensitively
 		if err != nil || !ok || seen[key] {
 			return true
 		}
@@ -110,7 +112,7 @@ func Enable(ctx context.Context, o Options) (Sender, error) {
 }
 
 func enable(ctx context.Context, g gates, p pin, o Options, doer httpDoer) (Sender, error) {
-	if !g.tag || !g.source || !p.usable() || o.Credential == nil {
+	if !g.tag || !g.source || !p.usable() || o.Credential == nil || !filepath.IsAbs(o.ConfigDir) {
 		return nil, ErrUnavailable
 	}
 	cfg, err := loadConfig(ConfigPath(o.ConfigDir), p)
@@ -134,5 +136,9 @@ func enable(ctx context.Context, g gates, p pin, o Options, doer httpDoer) (Send
 	if doer == nil {
 		doer = noRedirectClient()
 	}
-	return newWithDoer(profile, o.Credential, ledger, doer)
+	c, err := newWithDoer(profile, o.Credential, ledger, doer)
+	if err != nil || c == nil {
+		return nil, ErrUnavailable
+	}
+	return c, nil
 }

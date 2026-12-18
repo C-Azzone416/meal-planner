@@ -177,7 +177,7 @@ func (c *PairingClient) PollPairing(ctx context.Context, s *PairingSession) (Pai
 	if resp.StatusCode != http.StatusOK || decodeResponse(resp, &d) != nil ||
 		d.APIVersion != "local-client-v1" || d.State != "approved" || d.Scope != "draft:propose" ||
 		d.Environment != ProductionEnvironment || d.APIOrigin != c.pin.origin || d.WebOrigin != c.pin.origin ||
-		!grantPattern.MatchString(d.Grant) || !safeBindingID(d.BindingID) || d.ExpiresAt.IsZero() ||
+		!grantPattern.MatchString(d.Grant) || !safeBindingID(d.BindingID) || !d.ExpiresAt.After(time.Now()) ||
 		(c.expectedBinding != "" && d.BindingID != c.expectedBinding) {
 		return PairingPollResult{}, ErrInvalidResponse
 	}
