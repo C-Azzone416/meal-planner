@@ -178,8 +178,9 @@ jobs:
 
   # The only Production job that can read the private SDK. It reuses the reviewed isolated-reader pattern of
   # framebriar-reviewed-ci.yml (same exact package, lock, integrity and registry checks, env -i, npm ci
-  # --ignore-scripts, literal token placeholder, nothing credential-bearing left behind) and the same human-only
-  # `framebriar-ci` environment approval. Order is fixed: trusted workflow code only -> exact-main verification ->
+  # --ignore-scripts, literal token placeholder, nothing credential-bearing left behind) and the same `framebriar-ci`
+  # environment approval (the owner's "Agents approve" delegation applies to that environment only; no other
+  # environment, setting or policy is touched). Order is fixed: trusted workflow code only -> exact-main verification ->
   # isolated install (the ONLY step with the package reader) -> only then the target checkout. VERCEL_TOKEN is never
   # referenced here: install, lifecycle and build code run without any deployment credential, and the package
   # reader secret exists in exactly one step. node_modules, the private SDK source and credentials are never
@@ -219,7 +220,7 @@ jobs:
           persist-credentials: false
           path: trusted
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 

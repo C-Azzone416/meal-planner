@@ -21,7 +21,7 @@ const stepNamed = (text, fragment) => {
 }
 const at = (text, needle) => { const i = text.indexOf(needle); assert.ok(i >= 0, `missing ${needle}`); return i }
 
-test('Production build is bound to the human-only framebriar-ci environment with read-only permissions', () => {
+test('Production build is bound to the approval-gated framebriar-ci environment with read-only permissions', () => {
   assert.match(build, /\n    environment: framebriar-ci\n/)
   assert.match(build, /\n    permissions:\n      contents: read\n      pull-requests: read\n      actions: read\n/)
   assert.doesNotMatch(build, /(?:contents|actions|pull-requests|id-token|checks|statuses|packages): write/)
