@@ -128,6 +128,7 @@ jobs:
           node --test tools/deploy/check-migration-readiness.test.mjs
           node --test tools/deploy/draft-*.test.mjs
           node --test tools/deploy/readiness-*.test.mjs tools/deploy/migration-readiness.test.mjs
+          node --test tools/deploy/check-output-clean.test.mjs tools/deploy/production-build-workflow.test.mjs
           bash tools/deploy/vercel-evidence_test.sh
           bash tools/deploy/runbook-token_test.sh
           bash tools/deploy/check-pulled-env_test.sh
