@@ -153,7 +153,7 @@ only), and no runtime grant is added. Adding it was done by hand, without a data
 - `readiness-migration-hashes.json`, the inventory inside `readiness-baseline-pg18.json`, and
   `fixtures/readiness-cli-inventory.json` gain exactly the new file entry (the fixture its exact bytes). The inventory
   sha256 changes from `e94418e3d0103160b0d44e05b0326057297188c248e8a0386ab218a0c1b249f8` (six files) to
-  `938beb1fc8b2dfcd3794d7e20b1435c360f00e840a665e674c624ccd8a6576ab` (seven files). Every other byte of the baseline
+  `63a9dbfa480a47abbf299a539e415761ef2b4049a6f6f873916d975ed7136d28` (seven files; the 009 file's own sha256 is `d283cefe7c11803b964979e2ff3eaa5157f76ec5ecc8f97480444dd9e02c3faa`). Every other byte of the baseline
   (`components`, `inspector`, `postgresMajor`, `version`) is unchanged, and the six existing file hashes are unchanged.
 - The baseline remains the composite fixture described above, not a new PostgreSQL 18 observation. By inspection (not
   observation) a regeneration should still reproduce the same components: 009 creates no object in any component policy,
