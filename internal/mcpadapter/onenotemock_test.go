@@ -29,12 +29,12 @@ func (f *fakeMock) Status(context.Context) mockread.Status {
 
 func TestMockToolsAreOptInLazyAndMapErrorsToFixedCodes(t *testing.T) {
 	// default: not advertised
-	if got := toolNames(t, setup(t)); len(got) != 6 {
+	if got := mockToolNames(t, setup(t)); len(got) != 6 {
 		t.Fatalf("default tools %v", got)
 	}
 	f := &fakeMock{}
 	e := setup(t, mcpadapter.WithOneNoteMock(f))
-	got := toolNames(t, e)
+	got := mockToolNames(t, e)
 	if len(got) != 8 {
 		t.Fatalf("opted-in tools %v", got)
 	}
@@ -85,7 +85,7 @@ func text2(m map[string]any) string {
 	return sb.String()
 }
 
-func toolNames(t *testing.T, e *env) []string {
+func mockToolNames(t *testing.T, e *env) []string {
 	t.Helper()
 	res, err := e.cs.ListTools(context.Background(), nil)
 	if err != nil {
