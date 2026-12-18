@@ -89,6 +89,33 @@ git -C "$repo" commit -q -m "gitlink at vendor/lib"
 gitlink_ok="$(git -C "$repo" rev-parse HEAD)"
 expect "an ordinary gitlink is fine"          0 "" "$gitlink_ok" "$allowed"
 
+# A forbidden file that only a merge commit introduces (a conflict resolution), removed again by the next commit.
+git -C "$repo" reset -q --hard "$allowed"
+git -C "$repo" checkout -q -b merge-side "$allowed"
+echo side > "$repo/side.txt"
+commit "side branch" > /dev/null
+git -C "$repo" checkout -q main
+echo main > "$repo/main-only.txt"
+commit "main branch" > /dev/null
+git -C "$repo" merge --no-ff --no-commit -q merge-side > /dev/null 2>&1 || true
+echo SECRET=1 > "$repo/.env"
+commit "merge with .env" > /dev/null
+git -C "$repo" rm -q -f .env
+merge_removed="$(commit "drop .env")"
+expect "tip tree alone is clean after a merge-only .env"  0 "" "$merge_removed"
+expect "range catches a file only a merge added"          1 ".env" "$merge_removed" "$allowed"
+
+# A symlink is a blob at its path: the path policy applies to it, and an ordinary symlink is fine.
+git -C "$repo" reset -q --hard "$allowed"
+ln -s README.md "$repo/node_modules"
+symlink_bad="$(commit "symlink named node_modules")"
+expect "symlink at a forbidden path (tip)"    1 "forbidden file" "$symlink_bad"
+expect "symlink at a forbidden path (range)"  1 "forbidden file" "$symlink_bad" "$allowed"
+git -C "$repo" reset -q --hard "$allowed"
+ln -s README.md "$repo/docs-link"
+symlink_ok="$(commit "ordinary symlink")"
+expect "an ordinary symlink is fine"          0 "" "$symlink_ok" "$allowed"
+
 # With no known base: --history checks every commit reachable from the tip, --outgoing every commit no remote has.
 git -C "$repo" reset -q --hard "$allowed"
 echo SECRET=1 > "$repo/.env"
