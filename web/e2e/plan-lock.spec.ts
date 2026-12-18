@@ -100,9 +100,11 @@ for (const [first, second] of [[0, 1], [1, 0]] as const) {
     // The stale tab cannot overwrite, including on a further attempt.
     const alert = stale.getByRole('alert').filter({ hasText: 'Another tab changed this planner' })
     await box(stale, /Spinach/).check()
+    await stale.evaluate(k => navigator.locks.request(k, () => {}), KEY)
     await expect(alert).toBeVisible()
     expect(await raw(stale)).toBe(savedBytes)
     await box(stale, /Carrots/).check()
+    await stale.evaluate(k => navigator.locks.request(k, () => {}), KEY)
     await expect(alert).toBeVisible()
     expect(await raw(stale)).toBe(savedBytes)
 
