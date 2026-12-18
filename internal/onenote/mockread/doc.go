@@ -15,7 +15,7 @@
 // code of its own. Its imports are the standard library (context, encoding/json, html, regexp, sort, strings,
 // sync, time, unicode/utf8) plus three pure project packages: exactlink (byte-equal link resolution),
 // pageshape (the transport-free page shape rules, a new library in this repository) and macmig (only
-// its pure recipe parser; macmig holds no other code, and no Accessibility or native code exists in this
+// its pure recipe parser; macmig holds no other code, and no Accessibility code exists in this
 // repository for it to link). The import guard test pins that allowlist. No flag, environment variable or configuration can change
 // the fixed mock: the only production constructor, NewSynthetic, takes no arguments. The Transport and Auth
 // interfaces are test seams for in-package tests only; there is no exported constructor that accepts them and

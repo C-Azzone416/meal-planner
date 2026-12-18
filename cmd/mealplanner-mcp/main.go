@@ -11,6 +11,9 @@
 // unsupported or reused request IDs and frames over 4 MiB are rejected before SDK dispatch.
 // Earlier accepted requests drain within the grace period, then the process exits 1 with a
 // fixed diagnostic (see ids.go); the rejected frame and later frames are not executed.
+// Opt-in one-page PDF source-text import: --onenote-pdf-file <absolute .pdf> --pdf-review-dir <absolute 0700 dir>
+// [--pdf-max-pages 1..4] (the two path flags required, exclusive with --onenote-mock; see internal/onenote/pdfimport). PDFKit runs in a
+// child process: this same binary, re-executed with one fixed hidden argument.
 // Data-directory resolution or store errors exit 2 before any protocol traffic. --help prints usage
 // to stdout and exits 0.
 package main
@@ -34,16 +37,28 @@ import (
 	"github.com/C-Azzone416/meal-planner/internal/localstore"
 	"github.com/C-Azzone416/meal-planner/internal/mcpadapter"
 	"github.com/C-Azzone416/meal-planner/internal/onenote/mockread"
+	"github.com/C-Azzone416/meal-planner/internal/onenote/pdfimport"
 )
 
 // shutdownGrace bounds how long requests already read may take to be answered after EOF or a
 // signal. A variable only so a test-tagged build can shorten it.
 var shutdownGrace = 5 * time.Second
 
+// newPDFImporter binds the owner-selected PDF and the private review directory. It reads no PDF byte
+// and extracts nothing. A variable only so tests can inject a failing seam.
+var newPDFImporter = func(file, reviewDir string, maxPages int) (*pdfimport.Importer, error) {
+	return pdfimport.New(pdfimport.Config{File: file, ReviewDir: reviewDir, MaxPages: maxPages})
+}
+
 // wrapStore, when set (test-tagged builds only), wraps the store, for example to stall a call.
 var wrapStore func(draft.Store) draft.Store
 
 func main() {
+	// The hidden PDF extraction worker: the same binary, re-executed by pdfimport.ChildExtractor with this one
+	// fixed argument. It reads PDF bytes from stdin and writes one JSON line; it takes no path or flag.
+	if len(os.Args) == 2 && os.Args[1] == pdfimport.WorkerArg {
+		os.Exit(pdfimport.RunWorker(os.Stdin, os.Stdout, os.Stderr))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
@@ -57,14 +72,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 
 	fs := flag.NewFlagSet("mealplanner-mcp", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	const usage = "usage: mealplanner-mcp [--data-dir <absolute path>] [--onenote-mock] | --version | --help"
+	const usage = "usage: mealplanner-mcp [--data-dir <absolute path>] [--onenote-mock] [--onenote-pdf-file <absolute path> --pdf-review-dir <absolute path> [--pdf-max-pages 1|2|3|4]] | --version | --help"
 	dataDir := fs.String("data-dir", "", "absolute path of the draft data directory")
 	oneNoteMock := fs.Bool("onenote-mock", false, "opt in to the SYNTHETIC in-process OneNote mock tools (no network, no real OneNote)")
+	pdfFile := fs.String("onenote-pdf-file", "", "absolute path of the ONE owner-exported PDF of one logical page; enables onenote_pdf_status and onenote_pdf_import")
+	pdfMaxPages := fs.String("pdf-max-pages", "", "optional stricter page cap for the PDF import: exactly 1, 2, 3 or 4 (default and hard maximum 4); only with --onenote-pdf-file and --pdf-review-dir")
+	pdfDir := fs.String("pdf-review-dir", "", "absolute path of the private (0700) directory for the review file; required with --onenote-pdf-file")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, usage)
 			fmt.Fprintln(stdout, "  --data-dir <absolute path>  draft data directory (default: the user config directory; env MEALPLANNER_DATA_DIR)")
 			fmt.Fprintln(stdout, "  --onenote-mock  opt in to onenote_mock_status and onenote_mock_read_page: SYNTHETIC in-process fixtures only, no network (default: off)")
+			fmt.Fprintln(stdout, "  --onenote-pdf-file <absolute path> --pdf-review-dir <absolute path>  opt in to onenote_pdf_status and onenote_pdf_import: ONE owner-exported PDF of one logical page (at most 4 physical pages), text written only to a private review file (default: off; never combined with --onenote-mock)")
 			fmt.Fprintln(stdout, "  --version                   print the version and exit")
 			return 0
 		}
@@ -76,7 +95,48 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return 2
 	}
 	flagSet := false
-	fs.Visit(func(f *flag.Flag) { flagSet = flagSet || f.Name == "data-dir" })
+	pdfFileSet, pdfDirSet, pdfCapSet := false, false, false
+	fs.Visit(func(f *flag.Flag) {
+		flagSet = flagSet || f.Name == "data-dir"
+		pdfFileSet = pdfFileSet || f.Name == "onenote-pdf-file"
+		pdfDirSet = pdfDirSet || f.Name == "pdf-review-dir"
+		pdfCapSet = pdfCapSet || f.Name == "pdf-max-pages"
+	})
+	var oneNotePDFOpt []mcpadapter.Option
+	if pdfFileSet || pdfDirSet || pdfCapSet {
+		if *oneNoteMock {
+			fmt.Fprintln(stderr, "mealplanner-mcp: --onenote-pdf-file cannot be combined with --onenote-mock")
+			return 2
+		}
+		if !pdfFileSet || !pdfDirSet {
+			fmt.Fprintln(stderr, "mealplanner-mcp: --onenote-pdf-file and --pdf-review-dir must be given together (--pdf-max-pages needs both)")
+			return 2
+		}
+		maxPages := 0 // default cap
+		if pdfCapSet {
+			// canonical decimal only: exactly "1", "2", "3" or "4" (no "04", "+4", " 4", "4.5", "", "0", "5", "-1")
+			switch *pdfMaxPages {
+			case "1", "2", "3", "4":
+				maxPages = int((*pdfMaxPages)[0] - '0')
+			default:
+				fmt.Fprintf(stderr, "mealplanner-mcp: the PDF import was refused (%s): %s\n", pdfimport.CodeInvalidPageCap, pdfimport.Message(pdfimport.CodeInvalidPageCap))
+				return 2
+			}
+		}
+		imp, err := newPDFImporter(*pdfFile, *pdfDir, maxPages)
+		if err != nil {
+			// Closed code and fixed message only: never the path, the OS error or any file content.
+			var f *pdfimport.Failure
+			if errors.As(err, &f) {
+				fmt.Fprintf(stderr, "mealplanner-mcp: the PDF import was refused (%s): %s\n", f.Code, f.Error())
+			} else {
+				fmt.Fprintln(stderr, "mealplanner-mcp: the PDF import was refused")
+			}
+			return 2
+		}
+		defer imp.Close()
+		oneNotePDFOpt = append(oneNotePDFOpt, mcpadapter.WithOneNotePDF(imp))
+	}
 
 	dir, source, err := localstore.ResolveDataDir(*dataDir, flagSet, getenv, os.UserConfigDir)
 	if err != nil {
@@ -102,6 +162,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		// The synthetic mock is a fixed in-process backend: no variable, flag, environment or config selects another.
 		opts = append(opts, mcpadapter.WithOneNoteMock(mockread.NewSynthetic()))
 	}
+	opts = append(opts, oneNotePDFOpt...)
 	srv := mcpadapter.New(draft.NewService(st), opts...)
 
 	gate := newFrameGate(shutdownGrace)
