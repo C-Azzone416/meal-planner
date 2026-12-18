@@ -5,6 +5,7 @@ import { Magnet } from '../components/Magnet'
 import { focusPageHeading } from '../components/RouteFocus'
 import { StateCard } from '../components/StateCard'
 import { formatAmount, formatDuration, formatTimer, joinList } from '../planner/format'
+import { FamilySharing } from '../recipes/FamilySharing'
 import { RecipeLoadNotice, useRemoteRecipes } from '../recipes/RemoteRecipes'
 import { usePlanner } from '../planner/store'
 import { DAY_NAMES } from '../planner/types'
@@ -99,6 +100,7 @@ function RecipeDetail() {
     </FridgePanel>
     {remote && <p className="preview-notice">{remote.records.some((record) => record.id === recipe?.id) ? 'Saved to account database' : 'Browser only · not uploaded'}</p>}
     <PreviewNotice />
+    {remote && <FridgePanel className="content-panel"><FamilySharing recipeId={recipe.id} /></FridgePanel>}
     <FridgePanel className="content-panel rx-body">
       <section aria-labelledby="rx-ingredients">
         <h2 id="rx-ingredients">Ingredients · for {recipe.defaultServings}</h2>

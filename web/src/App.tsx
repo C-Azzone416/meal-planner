@@ -10,6 +10,7 @@ import {
   useNavigate,
 } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
+import { AccountRecipeExtraction } from './recipes/RecipeExtraction'
 import {
   AuthCodeVerificationError,
   AuthCredentialsError,
@@ -21,12 +22,15 @@ import { AppShell } from './components/AppShell'
 import { RouteFocus } from './components/RouteFocus'
 import { PageSkeleton } from './components/StateCard'
 import { AccountRecipes, useRemoteRecipes } from './recipes/RemoteRecipes'
+import { CookTimers } from './pages/StepTimer'
 import { PlannerProvider } from './planner/store'
 import type { StorageLike } from './planner/persist'
 import {
   CookPage,
+  ConnectPage,
   DraftsPage,
   HouseRulesPage,
+  HostedDraftsPage,
   PrepPage,
   RecipeDetailPage,
   RecipeFormPage,
@@ -60,7 +64,7 @@ function ProtectedShell({ storage }: { storage?: StorageLike | null }) {
 function HostedPlanner({ accountId, storage, children }: { accountId: string; storage?: StorageLike | null; children: ReactNode }) {
   const remote = useRemoteRecipes()
   const recipes = useMemo(() => remote?.records.map((record) => ({ ...record.content, id: record.id })) ?? [], [remote?.records])
-  return <PlannerProvider accountId={accountId} storage={storage} externalRecipes={recipes}>{children}</PlannerProvider>
+  return <PlannerProvider accountId={accountId} storage={storage} externalRecipes={recipes}><CookTimers>{children}</CookTimers></PlannerProvider>
 }
 
 function SignInRoute() {
@@ -147,8 +151,9 @@ export function AppRoutes({ plannerStorage }: { plannerStorage?: StorageLike | n
         <Route path="/sign-in" element={<SignInRoute />} />
         <Route element={<ProtectedShell storage={plannerStorage} />}>
           <Route path="/week" element={<WeekPage />} />
+          <Route path="/connect" element={<ConnectPage />} />
           <Route path="/recipes" element={<RecipesPage />} />
-          <Route path="/recipes/new" element={<RecipeFormPage mode="new" />} />
+          <Route path="/recipes/new" element={<AccountRecipeExtraction><RecipeFormPage mode="new" /></AccountRecipeExtraction>} />
           <Route path="/recipes/by-id/:recipeId" element={<RecipeDetailPage />} />
           <Route path="/recipes/by-id/:recipeId/edit" element={<RecipeFormPage mode="edit" />} />
           <Route path="/recipes/:recipeId" element={<RecipeDetailPage />} />
@@ -156,6 +161,8 @@ export function AppRoutes({ plannerStorage }: { plannerStorage?: StorageLike | n
           <Route path="/prep" element={<PrepPage />} />
           <Route path="/shopping" element={<ShoppingPage />} />
           <Route path="/drafts" element={<DraftsPage />} />
+          <Route path="/incoming-drafts" element={<HostedDraftsPage />} />
+          <Route path="/incoming-drafts/:intentId" element={<HostedDraftsPage />} />
           <Route path="/cook" element={<CookPage />} />
           <Route path="/house-rules" element={<HouseRulesPage />} />
         </Route>
