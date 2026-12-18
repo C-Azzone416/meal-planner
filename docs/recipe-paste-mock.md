@@ -1,8 +1,8 @@
-# Paste a recipe (#115) — mock-only slice
+# Paste a recipe (#115)
 
-The NEW-recipe editor has an optional, collapsed **Paste a recipe** section with an explicit **Fill recipe form** action. It fills empty fields only, never saves, and never runs in edit mode.
+The new-recipe editor has a collapsed **Paste a recipe** section. **Fill recipe form** fills empty fields only. Typing and pasting trigger no extraction. The ordinary editor remains available, and only **Save recipe** writes a recipe.
 
-- **No live provider.** The extractor is an injected dependency (`RecipeExtractorContext` in `web/src/pages/recipeImport.ts`). The shipped default is inert: it makes no request and the UI reports that fill is not available. There is no backend handler, key, environment flag, query/localStorage/global switch, or fallback.
-- Mock extractors exist only in tests (synthetic data). The response contract is validated strictly (`parseExtraction`); unsupported or malformed values are rejected, never coerced.
-- A live provider is out of scope here. It requires per-user delegated eligibility, consent and credentials owned by #116, plus its own security review. No shared or owner key may ever be used.
-- Source wording the form cannot represent (ranges, "to taste", notes) appears in the review summary and the field stays blank.
+- Ordinary builds use an inert extractor. Pressing **Fill recipe form** keeps the text local and reports that filling is unavailable.
+- The [protected Preview mock candidate](recipe-extract-mock-seam.md) requires an explicit build mode and separate server authorization. The browser sends only the exact synthetic fixture and requires a response marked `mock: true`. The server independently checks the verified owner, Preview environment, feature flag, fixture and shared attempt budget.
+- The editor validates the returned fields. It keeps existing entries and includes source wording it cannot represent in the review summary.
+- There is no live provider, API key or fallback. Any live access requires a separate decision under #116.
