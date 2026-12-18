@@ -33,7 +33,7 @@ cross-run `preview-receipt` proposal is not used or claimed operational.
 
 - Explicit `preview` dispatch input, default false; deployment disallowed for PR
   subjects. Owner/main/environment/locked manifest checks remain unchanged.
-- Credential-free Vercel 65.9.0 build; Go 1.26.11; each emitted function inspected
+- Credential-free Vercel 65.9.0 build; Go 1.26.12; each emitted function inspected
   for that compiler and scanned with govulncheck 1.9.0.
 - Only the known 11 functions, index, provenance and hashed JS/CSS bundle are
   packaged. Unknown files, maps, unsafe metadata and mismatched SHA are rejected.

@@ -62,7 +62,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Restrict deployment to exact develop subjects
@@ -108,7 +108,7 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: gofmt and vet
@@ -126,6 +126,7 @@ jobs:
           bash .github/scripts/gate_test.sh
           node --test tools/framebriar-ci/*.test.mjs
           node --test tools/deploy/check-migration-readiness.test.mjs
+          node --test tools/deploy/draft-*.test.mjs
           node --test tools/deploy/readiness-*.test.mjs tools/deploy/migration-readiness.test.mjs
           bash tools/deploy/vercel-evidence_test.sh
           bash tools/deploy/runbook-token_test.sh
@@ -156,7 +157,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Revalidate after owner approval and prepare exact manifests
@@ -205,9 +206,9 @@ jobs:
           [[ "$(sha256sum target/web/package-lock.json | cut -d' ' -f1)" == "$EXPECTED_LOCK_HASH" ]] || exit 1
           [[ ! -e target/web/node_modules && ! -L target/web/node_modules ]] || exit 1
           mv "$RUNNER_TEMP/framebriar-install/project/node_modules" target/web/node_modules
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false
       - name: Validate credential-free lifecycle requirements
         working-directory: target
@@ -269,10 +270,7 @@ jobs:
           SOURCE_SHA: ${{ needs.validate.outputs.sha }}
         run: |
           bash trusted/tools/deploy/materialize-output.sh target
-          while IFS= read -r -d '' binary; do
-            go version -m "$binary" | head -n1 | grep -E 'go1\.26\.11$' >/dev/null
-            go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -mode=binary "$binary"
-          done < <(find target/.vercel/output/functions -name bootstrap -type f -print0)
+          bash trusted/tools/framebriar-ci/verify-go-binaries.sh target/.vercel/output/functions
           mkdir -p "$RUNNER_TEMP/selected-output"
           python3 trusted/tools/framebriar-ci/package-reviewed-output.py target/.vercel/output "$RUNNER_TEMP/selected-output" "$SOURCE_SHA"
       - name: Publish selected compiled Preview output only
@@ -303,7 +301,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Reject stale source after frontend execution
@@ -469,7 +467,7 @@ jobs:
             hosted/migrations
           persist-credentials: false
           path: source-migrations
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26'
       - name: Verify exact migration source and client availability
