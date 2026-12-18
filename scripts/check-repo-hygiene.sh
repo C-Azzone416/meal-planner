@@ -18,7 +18,14 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/meal-planner-hygiene.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+# Remove only this script's own mktemp directory: never a variable-expanded recursive delete.
+cleanup() {
+  if [[ -n "${tmp:-}" && "$tmp" == */meal-planner-hygiene.* && -d "$tmp" && ! -L "$tmp" ]]; then
+    find "$tmp" -mindepth 1 -delete 2> /dev/null || true
+    rmdir "$tmp" 2> /dev/null || true
+  fi
+}
+trap cleanup EXIT HUP INT TERM
 
 tip_arg="${1:-HEAD}"
 base_arg="${2:-}"

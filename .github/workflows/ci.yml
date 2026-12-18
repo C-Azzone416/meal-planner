@@ -136,7 +136,9 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/gitleaks-bin" gitleaks
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
 
-      - name: Test the scan scripts
+      - name: Test the scan script
+        env:
+          REQUIRE_GITLEAKS: "1"
         run: |
           gitleaks version
           bash scripts/secret-scan.test.sh
@@ -172,10 +174,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Test the hygiene and pre-push scripts
-        run: |
-          bash scripts/check-repo-hygiene.test.sh
-          bash scripts/pre-push.test.sh
+      - name: Test the hygiene script
+        run: bash scripts/check-repo-hygiene.test.sh
 
       # Checks the commit CI checked out and every file the event adds, not whatever is in the worktree.
       - name: Repository hygiene

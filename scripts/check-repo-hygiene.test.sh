@@ -4,7 +4,14 @@ set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/check-repo-hygiene.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/meal-planner-hygiene-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+# Remove only this script's own mktemp directory: never a variable-expanded recursive delete.
+cleanup() {
+  if [[ -n "${tmp:-}" && "$tmp" == */meal-planner-hygiene-test.* && -d "$tmp" && ! -L "$tmp" ]]; then
+    find "$tmp" -mindepth 1 -delete 2> /dev/null || true
+    rmdir "$tmp" 2> /dev/null || true
+  fi
+}
+trap cleanup EXIT HUP INT TERM
 failures=0
 
 repo="$tmp/repo"
