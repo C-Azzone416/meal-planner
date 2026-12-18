@@ -7,6 +7,7 @@ import { PlannerProvider, usePlanner } from '../planner/store'
 import { createSeedState } from '../planner/seed'
 import { serialize } from '../planner/persist'
 import '../styles/app.css'
+import { CookTimers } from './StepTimer'
 import { CookPage } from './CookPage'
 import { WeekPage } from './WeekPage'
 
@@ -19,10 +20,10 @@ function renderPlanner(path = '/week', extraNavigation?: ReactNode) {
     <MemoryRouter initialEntries={[path]}>
       <PlannerProvider storage={null} random={() => 0.25}>
         {extraNavigation}
-        <Routes>
+        <CookTimers><Routes>
           <Route path="/week" element={<WeekPage />} />
           <Route path="/cook" element={<CookPage />} />
-        </Routes>
+        </Routes></CookTimers>
       </PlannerProvider>
     </MemoryRouter>,
   )
@@ -242,7 +243,7 @@ test('opens Cook for the requested night with scaled ingredients and display tim
   expect(screen.getByRole('heading', { name: 'Cook tonight' })).toBeTruthy()
   expect(screen.getByText('2½ lb')).toBeTruthy()
   expect(screen.getByText('1½ cups')).toBeTruthy()
-  expect(screen.getByText('Timer 9:00')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Step timer 9:00' })).toBeTruthy()
 })
 
 test('rounds scaled cans to the nearest whole amount and displays long timers in hours', () => {
@@ -252,7 +253,7 @@ test('rounds scaled cans to the nearest whole amount and displays long timers in
   fireEvent.click(screen.getByRole('link', { name: 'Cook tonight →', description: 'Wednesday' }))
 
   expect(screen.getByText('2 cans')).toBeTruthy()
-  expect(screen.getByText('Timer 6:00:00')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Step timer 6:00:00' })).toBeTruthy()
 })
 
 test('checks and advances Cook steps and preserves separate checklists when switching nights', () => {
@@ -350,7 +351,7 @@ function ResetCookPlanner() {
 test('Cook progress clears immediately when the same browser switches accounts', () => {
   const app = (accountId: string) => (
     <MemoryRouter initialEntries={['/cook?day=1']}>
-      <PlannerProvider accountId={accountId} storage={null}><CookPage /></PlannerProvider>
+      <PlannerProvider accountId={accountId} storage={null}><CookTimers><CookPage /></CookTimers></PlannerProvider>
     </MemoryRouter>
   )
   const view = render(app('account-a'))

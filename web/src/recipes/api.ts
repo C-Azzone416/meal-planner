@@ -8,6 +8,8 @@ export interface RecipeEnvelope {
   createdAt: string
   updatedAt: string
   content: NewRecipe
+  /** True only after the owner explicitly shared this saved recipe with the Family. */
+  familyShared?: boolean
 }
 
 export class RecipeAPIError extends Error {
