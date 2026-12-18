@@ -13,6 +13,7 @@ import (
 	"github.com/C-Azzone416/meal-planner/internal/core/draft"
 	"github.com/C-Azzone416/meal-planner/internal/core/version"
 	"github.com/C-Azzone416/meal-planner/internal/localclient"
+	"github.com/C-Azzone416/meal-planner/internal/prodsender"
 )
 
 // ServerName is the MCP server name reported at initialize.
@@ -27,6 +28,9 @@ const (
 	ToolDraftValidate = "draft_validate"
 	ToolServerStatus  = "server_status"
 	ToolDraftSend     = "draft_send"
+	// ToolDraftSendProduction is the separate Production tool. It is never
+	// registered together with ToolDraftSend.
+	ToolDraftSendProduction = "draft_send_production"
 )
 
 // Operations lists the advertised tools in a stable order.
@@ -40,6 +44,7 @@ type config struct {
 	source string
 	logger *slog.Logger
 	sender localclient.Sender
+	prod   prodsender.Sender
 	// onenotemock is the SYNTHETIC in-process mock reader; see onenotemock.go.
 	onenotemock OneNoteMock
 }
@@ -60,6 +65,13 @@ func WithLogger(l *slog.Logger) Option { return func(c *config) { c.logger = l }
 // not use this option until the approved OS credential adapter and runtime gates
 // are hooked up, so repository builds remain local-only by default.
 func WithDraftSender(sender localclient.Sender) Option { return func(c *config) { c.sender = sender } }
+
+// WithProductionSender enables the separate Production send tool. If a Preview
+// sender is also injected, NEITHER send tool is registered (fail closed): the
+// two targets are never offered to a model in one server instance.
+func WithProductionSender(sender prodsender.Sender) Option {
+	return func(c *config) { c.prod = sender }
+}
 
 // New returns an MCP server exposing the six local tools, plus draft_send only
 // when an outbound sender is explicitly injected. Only the tools capability is
