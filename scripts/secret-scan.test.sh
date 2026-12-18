@@ -12,6 +12,11 @@
 # that environment configuration, an ignored scanner config, and attributes / textconv / colour cannot hide a finding.
 # Without gitleaks, part 2 is skipped locally and FAILS when REQUIRE_GITLEAKS=1.
 #
+# Finding locations: on a finding the script prints ONLY rule id, file, commit and line, taken from the scanner's
+# redacted JSON report in a private directory it owns and removes. Part 1 proves this with canary values planted in
+# every other report field (they must never appear), hostile field values, a cap, and every unusable-report case with
+# the exit class unchanged; Part 2 checks the format against the real scanner.
+#
 # All repositories are synthetic and hermetic (no user or system Git configuration, no hooks). Raw scanner output is
 # never printed when it contains a synthetic secret.
 set -euo pipefail
@@ -54,6 +59,15 @@ mkdir "$tmp/stub" "$tmp/nogl"
 cat > "$tmp/stub/gitleaks" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" > "$STUB_DIR/args"
+for a in "$@"; do
+  case "$a" in --report-path=*) rp="${a#--report-path=}" ;; esac
+done
+printf '%s\n' "$rp" > "$STUB_DIR/reportpath"
+ls -ld "$(dirname "$rp")" | cut -c1-10 > "$STUB_DIR/reportdirmode"
+if [ -n "${STUB_REPORT:-}" ]; then
+  cp "$STUB_REPORT" "$rp"
+  ls -l "$rp" | cut -c1-10 > "$STUB_DIR/reportmode"
+fi
 {
   echo "GIT_CONFIG_GLOBAL=${GIT_CONFIG_GLOBAL-unset}"
   echo "GIT_CONFIG_NOSYSTEM=${GIT_CONFIG_NOSYSTEM-unset}"
@@ -63,8 +77,12 @@ exit "${STUB_RC:-0}"
 STUB
 chmod +x "$tmp/stub/gitleaks"
 export STUB_DIR="$tmp"
-run_stub() { (cd "${STUB_CWD:-$repo}" && PATH="$tmp/stub:$PATH" bash "$script" "$@") > "$tmp/out" 2>&1; }
-clear_stub() { find "$tmp" -maxdepth 1 \( -name args -o -name env \) -delete; }
+scantmp="$tmp/scantmp" # TMPDIR of every script run: its private report directories must not outlive the run
+mkdir "$scantmp"
+echo "unrelated" > "$scantmp/keepme"
+run_stub() { (cd "${STUB_CWD:-$repo}" && PATH="$tmp/stub:$PATH" TMPDIR="$scantmp" bash "$script" "$@") > "$tmp/out" 2>&1; }
+clear_stub() { find "$tmp" -maxdepth 1 \( -name args -o -name env -o -name reportpath -o -name reportmode -o -name reportdirmode \) -delete; }
+scantmp_clean() { [[ "$(find "$scantmp" -mindepth 1 -maxdepth 1 -print | sort)" == "$scantmp/keepme" ]]; }
 refused() { # NAME ARGS...: usage error (64) and the scanner was never started
   local name="$1"; shift
   local rc=0; clear_stub
@@ -90,13 +108,17 @@ want="git
 --no-banner
 --redact
 --exit-code=3
+--report-format=json
+--report-path=REPORT
 --log-opts=-m --full-history --no-textconv --no-ext-diff --no-color --no-renames --text $base..$tip"
-if [[ $rc -eq 0 && "$(cat "$tmp/args")" == "$want" ]]; then pass "runs the scanner with exactly the fixed arguments"; else bad "scanner arguments (rc=$rc)"; cat "$tmp/args" 2> /dev/null || true; fi
+reportpath="$(cat "$tmp/reportpath" 2> /dev/null || true)"
+if [[ $rc -eq 0 && "$(sed 's|^--report-path=.*|--report-path=REPORT|' "$tmp/args")" == "$want" ]] \
+  && [[ "$(grep -F -- '--report-path=' "$tmp/args")" == "--report-path=$reportpath" && "$reportpath" == "$scantmp"/meal-planner-secret-scan.*/report.json ]]; then pass "runs the scanner with exactly the fixed arguments"; else bad "scanner arguments (rc=$rc)"; cat "$tmp/args" 2> /dev/null || true; fi
 wantenv="GIT_CONFIG_GLOBAL=/dev/null
 GIT_CONFIG_NOSYSTEM=1"
 if [[ "$(cat "$tmp/env")" == "$wantenv" ]]; then pass "the scanner gets no GITLEAKS_* variables and no user or system Git config"; else bad "scanner environment"; cat "$tmp/env" 2> /dev/null || true; fi
 clear_stub; rc=0; run_stub "$tip" || rc=$?
-if [[ $rc -eq 0 && "$(sed -n 5p "$tmp/args")" == "--log-opts=-m --full-history --no-textconv --no-ext-diff --no-color --no-renames --text $tip" ]]; then pass "a single SHA is passed through unchanged"; else bad "single SHA arguments (rc=$rc)"; fi
+if [[ $rc -eq 0 && "$(sed -n 7p "$tmp/args")" == "--log-opts=-m --full-history --no-textconv --no-ext-diff --no-color --no-renames --text $tip" ]]; then pass "a single SHA is passed through unchanged"; else bad "single SHA arguments (rc=$rc)"; fi
 
 # Exit classes: only the distinct findings code (3) is a finding; any other scanner failure is an error.
 exit_class() { # NAME STUB_RC WANT_RC WANT_TEXT
@@ -150,6 +172,78 @@ if [[ $rc -eq 65 && ! -e "$tmp/args" ]]; then pass "refuses a tracked .gitleaks.
 git -C "$repo" reset -q --hard "$tip"
 if [[ -e "$repo/.gitleaks.toml" ]]; then bad "fixture cleanup left .gitleaks.toml"; fi
 
+# ---- Finding locations (stub scanner writes a canned report into the path it was given) ----
+c_secret=CANARYSECRETVALUE0001; c_match=CANARYMATCHSNIPPET0002; c_line=CANARYWHOLELINETEXT0003
+c_msg=CANARYCOMMITMESSAGE0004; c_email=canary-author@example.invalid
+mkdir "$tmp/reports"
+cat > "$tmp/reports/good.json" <<JSON
+[
+ {"RuleID":"github-pat","Description":"$c_msg","StartLine":7,"EndLine":7,"StartColumn":1,"EndColumn":9,"Match":"$c_match","Secret":"$c_secret","File":"web/src/app.ts","SymlinkFile":"","Commit":"$base","Entropy":4.1,"Author":"$c_msg","Email":"$c_email","Date":"d","Message":"$c_msg","Tags":["$c_msg"],"Fingerprint":"$c_secret","Line":"$c_line $c_secret"},
+ {"RuleID":"generic-api-key","StartLine":12,"Match":"$c_match","Secret":"$c_secret","File":"docs/a b.md","Commit":"$tip","Line":"$c_line"}
+]
+JSON
+no_canary() { ! grep -Fq -e "$c_secret" -e "$c_match" -e "$c_line" -e "$c_msg" -e "$c_email" "$tmp/out"; }
+located() { # NAME REPORT STUB_RC WANT_RC WANT_OUTPUT: exact combined output, no canary, private dir and file, nothing left behind
+  local name="$1" rc=0; clear_stub
+  STUB_REPORT="$2" STUB_RC="$3" run_stub "$tip" || rc=$?
+  if [[ $rc -ne $4 || "$(cat "$tmp/out")" != "$5" ]]; then bad "$name (rc=$rc)"; sed 's/^/     | /' "$tmp/out" | grep -v -e "$c_secret" -e "$c_match" -e "$c_line" -e "$c_msg" -e "$c_email" || true; return; fi
+  if ! no_canary; then bad "$name: a non-location field was printed"; return; fi
+  if ! scantmp_clean; then bad "$name: the report directory was not removed (or an unrelated file was)"; return; fi
+  if [[ "$(cat "$tmp/reportdirmode")" != "drwx------" ]]; then bad "$name: the report directory is not private"; return; fi
+  if [[ -e "$tmp/reportmode" && "$(cat "$tmp/reportmode")" != "-rw-------" ]]; then bad "$name: the report is not private"; return; fi
+  pass "$name"
+}
+located "findings print only rule, commit, file and line" "$tmp/reports/good.json" 3 1 "secret scan: secrets found
+secret scan: finding rule=github-pat commit=$base file=\"web/src/app.ts\" line=7
+secret scan: finding rule=generic-api-key commit=$tip file=\"docs/a b.md\" line=12"
+unavailable="secret scan: secrets found
+secret scan: finding locations are unavailable (the report could not be read safely)"
+located "no report: still a finding, locations unavailable" "" 3 1 "$unavailable"
+
+# Hostile field values are neutralised (never a workflow command at the start of a line, never raw control characters).
+long="$(printf 'a%.0s' $(seq 1 300))"
+cat > "$tmp/reports/hostile.json" <<JSON
+[{"RuleID":"bad rule!","Commit":"notahash","File":"::error::x\nline2\u001b[31m","StartLine":"7","Secret":"$c_secret"},
+ {"RuleID":"ok.rule_1-x","Commit":"$base","File":"${long}","StartLine":-1,"Match":"$c_match"},
+ {"RuleID":"x","Commit":"$base","File":42,"StartLine":3.5,"Line":"$c_line"}]
+JSON
+located "hostile field values are neutralised" "$tmp/reports/hostile.json" 3 1 "secret scan: secrets found
+secret scan: finding rule=<invalid> commit=<invalid> file=\"::error::x?line2?[31m\" line=?
+secret scan: finding rule=ok.rule_1-x commit=$base file=\"${long:0:200}\" line=?
+secret scan: finding rule=x commit=$base file=\"<invalid>\" line=?"
+
+# More than 100 findings: the first 100 and an exact remainder.
+{ echo "["; for i in $(seq 1 105); do echo "{\"RuleID\":\"r$i\",\"Commit\":\"$base\",\"File\":\"f$i\",\"StartLine\":$i,\"Secret\":\"$c_secret\"}$([[ $i -lt 105 ]] && echo ,)"; done; echo "]"; } > "$tmp/reports/many.json"
+rc=0; clear_stub; STUB_REPORT="$tmp/reports/many.json" STUB_RC=3 run_stub "$tip" || rc=$?
+if [[ $rc -eq 1 && "$(wc -l < "$tmp/out" | tr -d ' ')" == 102 && "$(sed -n 2p "$tmp/out")" == "secret scan: finding rule=r1 commit=$base file=\"f1\" line=1" \
+  && "$(sed -n 101p "$tmp/out")" == "secret scan: finding rule=r100 commit=$base file=\"f100\" line=100" \
+  && "$(sed -n 102p "$tmp/out")" == "secret scan: 5 more finding(s) not listed (105 total)" ]] && no_canary && scantmp_clean; then
+  pass "more than 100 findings are capped with an exact remainder"
+else
+  bad "findings cap (rc=$rc)"
+fi
+
+# An unusable report never changes the class and never leaks: malformed, wrong shape, empty, non-object entries.
+printf '{"not":"json" %s %s' "$c_secret" "$c_match" > "$tmp/reports/malformed.json"
+printf '{"Secret":"%s","RuleID":"x"}' "$c_secret" > "$tmp/reports/object.json"
+printf '[]' > "$tmp/reports/empty.json"
+printf '[null,{"RuleID":"x","Secret":"%s"}]' "$c_secret" > "$tmp/reports/null-entry.json"
+printf '["%s"]' "$c_secret" > "$tmp/reports/string-entry.json"
+for r in malformed object empty null-entry string-entry; do
+  located "an unusable report ($r) is still a finding, locations unavailable" "$tmp/reports/$r.json" 3 1 "$unavailable"
+done
+
+# Findings are reported only for the findings exit code: errors and clean runs print no locations, whatever the report holds.
+located "a scanner error with a report is an error, nothing printed" "$tmp/reports/good.json" 1 70 "secret scan: the scanner failed (exit 1)"
+located "a clean run with a report prints nothing" "$tmp/reports/good.json" 0 0 ""
+
+# Without node the finding is still reported as a finding.
+mkdir "$tmp/nonode"
+for t in git grep find rmdir mktemp cp ls cut dirname env; do ln -s "$(command -v "$t")" "$tmp/nonode/$t"; done
+rc=0; clear_stub
+(cd "$repo" && PATH="$tmp/nonode:$tmp/stub" TMPDIR="$scantmp" STUB_REPORT="$tmp/reports/good.json" STUB_RC=3 "$BASH" "$script" "$tip") > "$tmp/out" 2>&1 || rc=$?
+if [[ $rc -eq 1 && "$(cat "$tmp/out")" == "$unavailable" ]] && scantmp_clean; then pass "no node: still a finding, locations unavailable"; else bad "no node (rc=$rc)"; fi
+
 if ! PATH="$tmp/nogl:/usr/bin:/bin" command -v gitleaks > /dev/null 2>&1; then
   rc=0; (cd "$repo" && PATH="$tmp/nogl:/usr/bin:/bin" bash "$script" "$tip") > "$tmp/out" 2>&1 || rc=$?
   if [[ $rc -eq 69 ]]; then pass "a missing gitleaks fails closed (69)"; else bad "missing gitleaks rc=$rc"; fi
@@ -160,6 +254,7 @@ fi
 # ---- Part 2: the real scanner ----
 if ! command -v gitleaks > /dev/null 2>&1; then
   if [[ "${REQUIRE_GITLEAKS:-}" == "1" ]]; then bad "gitleaks is required but not installed"; else echo "skip real-scanner tests (gitleaks is not installed; CI installs the pinned release)"; fi
+  if ! scantmp_clean; then bad "a report directory outlived a scan"; fi
   if (( failures > 0 )); then echo "secret-scan: $failures failure(s)" >&2; exit 1; fi
   echo "secret-scan: OK (stub tests only)"; exit 0
 fi
@@ -173,7 +268,7 @@ other="${prefix}p_Zy8xW6vU4tS2rQ0pO8nM6lK4jI2hG0fE8dC6"
 EXTRA_ENV=(TEST_SCAN_MARKER=1)
 scan() { # DIR ARGS...
   local dir="$1"; shift
-  (cd "$dir" && env "${EXTRA_ENV[@]}" bash "$script" "$@") > "$tmp/out" 2>&1
+  (cd "$dir" && env "${EXTRA_ENV[@]}" TMPDIR="$scantmp" bash "$script" "$@") > "$tmp/out" 2>&1
 }
 show_safely() { # never print raw scanner output that contains a synthetic secret
   if grep -Fq -e "$token" -e "$other" "$tmp/out"; then echo "     (output withheld: it contains a synthetic secret)"; else sed 's/^/     | /' "$tmp/out"; fi
@@ -212,6 +307,11 @@ expect "clean range passes" 0 "$repo" "$base..$clean"
 echo "token=$token" > "$repo/leak.txt"
 leak="$(commit_all "$repo" leak)"
 expect "a secret in the range is a finding" 1 "$repo" "$base..$leak"
+# The location line comes from the real scanner's report: the exact commit and file, a rule id and a line number.
+located_real() { # NAME DIR RANGE COMMIT FILE
+  if grep -Eq "^secret scan: finding rule=[A-Za-z0-9._-]+ commit=$4 file=\"$5\" line=[0-9]+\$" "$tmp/out" && scantmp_clean; then pass "$1"; else bad "$1"; show_safely; fi
+}
+located_real "the finding is located by rule, commit, file and line only (real scanner)" "$repo" "$base..$leak" "$leak" "leak.txt"
 echo after > "$repo/h"
 after="$(commit_all "$repo" after)"
 expect "a secret only before the range is not rescanned (leak..clean_after)" 0 "$repo" "$leak..$after"
@@ -248,6 +348,7 @@ git -C "$repo" add -A && git -C "$repo" commit -q -m "merge side"
 merge="$(head_sha)"
 expect "the side branch alone is clean (control)" 0 "$repo" "$base..$side"
 expect "a secret introduced only by a merge is a finding" 1 "$repo" "$base..$merge"
+located_real "the merge-only finding is located at the merge commit (real scanner)" "$repo" "$base..$merge" "$merge" "merge-only.txt"
 
 # Suppression attempts must not hide the secret that base..leak contains.
 cat > "$tmp/allow-all.toml" <<'TOML'
@@ -319,6 +420,7 @@ EXTRA_ENV=(TEST_SCAN_MARKER=1 "GIT_CONFIG_GLOBAL=$tmp/hostile-gitconfig")
 expect "a hostile global Git configuration cannot hide a secret" 1 "$repo" "$base..$leak"
 EXTRA_ENV=(TEST_SCAN_MARKER=1)
 
+if ! scantmp_clean; then bad "a report directory outlived a scan"; fi
 if (( failures > 0 )); then
   echo "secret-scan: $failures failure(s)" >&2
   exit 1
