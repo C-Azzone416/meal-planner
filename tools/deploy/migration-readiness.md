@@ -14,9 +14,9 @@ roles, connect to a live database, or authorize a deployment.
 
 ## Trust and exact data flow
 
-1. A trusted workflow revision, not target code, inventories all five known
+1. A trusted workflow revision, not target code, inventories all six known
    migration files (recipe 001, feedback 002, draft-ingest 004, draft-pairing
-   005, and draft-review 006). Unknown/missing files, links, and nonregular files
+   005, draft-review 006, and recipe-family-sharing 008). Unknown/missing files, links, and nonregular files
    fail. All checksums bind even disabled features. `inventory(root)` computes
    the digest from exact source bytes; the caller must bind the root to the
    authenticated reviewed Git commit. The draft component now inspects all seven
@@ -128,7 +128,7 @@ legacy grant table `SELECT`, or granting review `DELETE`, fails verification.
 without a database, generator run or live catalog. It is a test fixture, not a live readiness record, and not a new
 generated observation. Component sources:
 
-- `inventory`: develop's `readiness-migration-hashes.json` (six files, sha256 `e94418e3...49b249f8`).
+- `inventory`: develop's `readiness-migration-hashes.json` (six files, sha256 `e94418e3d0103160b0d44e05b0326057297188c248e8a0386ab218a0c1b249f8`).
 - `components.recipes` and `inspector`: develop's baseline. They observe `meal_planner.recipes`, so they include
   migration 008. Stripping exactly the two 008 columns and two 008 constraints from them reproduces the draft-branch
   baseline byte for byte.
