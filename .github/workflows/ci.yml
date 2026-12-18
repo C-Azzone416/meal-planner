@@ -151,12 +151,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          SUBJECT: ${{ github.event_name == 'pull_request' && 'pr' || 'develop' }}
+          SUBJECT: ${{ github.event_name == 'pull_request' && 'pr' || (github.ref == 'refs/heads/main' && 'main' || 'develop') }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           TARGET_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           TRUSTED_WORKFLOW_SHA: ${{ vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA }}
         run: |
-          [[ "$EVENT" == pull_request || ( "$EVENT" == push && "$REF" == refs/heads/develop ) ]] || { echo '::error::Private frontend evidence is not configured for this target; no Production fallback'; exit 1; }
+          [[ "$EVENT" == pull_request || ( "$EVENT" == push && ( "$REF" == refs/heads/develop || "$REF" == refs/heads/main ) ) ]] || { echo '::error::Private frontend evidence is not configured for this target; no Production fallback'; exit 1; }
           node .trusted-evidence/tools/framebriar-ci/bridge.mjs
       - if: steps.dependency.outputs.private == 'false'
         run: npm ci --prefix web
