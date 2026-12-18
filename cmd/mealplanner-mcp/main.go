@@ -2,7 +2,7 @@
 // (docs/local-draft-contract.md, section 13). Stdout carries protocol frames only; diagnostics go
 // to stderr and never include recipe content or filesystem paths.
 //
-// Usage: mealplanner-mcp [--data-dir <absolute path>]   |   mealplanner-mcp --version
+// Usage: mealplanner-mcp [--data-dir <absolute path>] [--onenote-mock]   |   mealplanner-mcp --version
 //
 // Shutdown: on stdin EOF, SIGINT or SIGTERM the server stops reading, but first answers every
 // request it has already read (see frameGate): the SDK is not told about the EOF until each such
@@ -33,6 +33,7 @@ import (
 	"github.com/C-Azzone416/meal-planner/internal/core/version"
 	"github.com/C-Azzone416/meal-planner/internal/localstore"
 	"github.com/C-Azzone416/meal-planner/internal/mcpadapter"
+	"github.com/C-Azzone416/meal-planner/internal/onenote/mockread"
 )
 
 // shutdownGrace bounds how long requests already read may take to be answered after EOF or a
@@ -56,12 +57,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 
 	fs := flag.NewFlagSet("mealplanner-mcp", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	const usage = "usage: mealplanner-mcp [--data-dir <absolute path>] | --version | --help"
+	const usage = "usage: mealplanner-mcp [--data-dir <absolute path>] [--onenote-mock] | --version | --help"
 	dataDir := fs.String("data-dir", "", "absolute path of the draft data directory")
+	oneNoteMock := fs.Bool("onenote-mock", false, "opt in to the SYNTHETIC in-process OneNote mock tools (no network, no real OneNote)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, usage)
 			fmt.Fprintln(stdout, "  --data-dir <absolute path>  draft data directory (default: the user config directory; env MEALPLANNER_DATA_DIR)")
+			fmt.Fprintln(stdout, "  --onenote-mock  opt in to onenote_mock_status and onenote_mock_read_page: SYNTHETIC in-process fixtures only, no network (default: off)")
 			fmt.Fprintln(stdout, "  --version                   print the version and exit")
 			return 0
 		}
@@ -91,9 +94,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if wrapStore != nil {
 		st = wrapStore(st)
 	}
-	srv := mcpadapter.New(draft.NewService(st),
+	opts := []mcpadapter.Option{
 		mcpadapter.WithDataDirSource(string(source)),
-		mcpadapter.WithLogger(logger))
+		mcpadapter.WithLogger(logger),
+	}
+	if *oneNoteMock {
+		// The synthetic mock is a fixed in-process backend: no variable, flag, environment or config selects another.
+		opts = append(opts, mcpadapter.WithOneNoteMock(mockread.NewSynthetic()))
+	}
+	srv := mcpadapter.New(draft.NewService(st), opts...)
 
 	gate := newFrameGate(shutdownGrace)
 	gate.start(stdin)

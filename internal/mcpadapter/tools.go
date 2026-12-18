@@ -195,6 +195,9 @@ func (h *handlers) register(s *mcp.Server) {
 			Annotations: sendAnnotations(),
 		}, h.sendProduction)
 	}
+	if h.cfg.onenotemock != nil {
+		h.registerOneNoteMock(s)
+	}
 }
 
 func (h *handlers) sendProduction(ctx context.Context, in sendArgs) outcome {
@@ -347,6 +350,9 @@ func (h *handlers) status(ctx context.Context, _ statusArgs) outcome {
 		}
 		if h.cfg.prod != nil && h.cfg.sender == nil {
 			operations = append(operations, ToolDraftSendProduction)
+		}
+		if h.cfg.onenotemock != nil {
+			operations = append(operations, ToolOneNoteMockStatus, ToolOneNoteMockReadPage)
 		}
 		return outcome{value: map[string]any{
 			"binary":                    ServerName,
