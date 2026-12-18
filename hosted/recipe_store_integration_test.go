@@ -22,6 +22,12 @@ import (
 // caller's database. Refuse non-loopback targets and all query overrides.
 func recipeTestDatabase(t *testing.T) (*PostgresRecipeStore, string) {
 	t.Helper()
+	return recipeTestDatabaseMigrated(t, true)
+}
+
+// recipeTestDatabaseMigrated applies 001 and, when withFamily, 008 too.
+func recipeTestDatabaseMigrated(t *testing.T, withFamily bool) (*PostgresRecipeStore, string) {
+	t.Helper()
 	raw := os.Getenv("TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("TEST_DATABASE_URL required for disposable Postgres integration tests")
@@ -69,6 +75,15 @@ func recipeTestDatabase(t *testing.T) (*PostgresRecipeStore, string) {
 	}
 	if _, e = db.Exec(string(migration)); e != nil {
 		t.Fatal(e)
+	}
+	if withFamily {
+		family, e := os.ReadFile("migrations/008_recipe_family_sharing.sql")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(string(family)); e != nil {
+			t.Fatal(e)
+		}
 	}
 	return NewPostgresRecipeStore(db), dsn
 }
