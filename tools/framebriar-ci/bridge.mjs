@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { sha256, validateBridge, workflowPath, manifestEntries, validateManifests, validateIncludedBase } from './policy.mjs'
+import { sha256, validateBridge, workflowPath, manifestEntries, validateManifests, validateIncludedBase, subjects } from './policy.mjs'
 const MAX_ARCHIVE=131072, MAX_API=1048576
 const sha = value => assert.match(value ?? '', /^[a-f0-9]{40}$/)
 const integer = value => assert.ok(Number.isSafeInteger(value) && value > 0)
@@ -32,13 +32,16 @@ export function parseArchive(bytes, digest) {
   assert.equal(parsed.status,0,'Archive rejected')
   return JSON.parse(parsed.stdout)
 }
-function relevantRuns(runs, prNumber) {
+// prNumber 0 means a branch subject. Without an explicit subject it keeps its historical meaning (develop); the
+// exact-main subject must be named, and each branch subject only ever sees its OWN dispatch titles.
+function relevantRuns(runs, prNumber, subject=prNumber===0 ? 'develop' : 'pr') {
+  assert.ok(subjects.includes(subject)); assert.equal(subject==='pr',prNumber!==0,'Subject and PR number disagree')
   return runs.flatMap(run=>{
     const title=run.display_title ?? ''
     if(prNumber===0) {
-      if(!title.startsWith('Reviewed develop')) return []
-      const match=/^Reviewed develop at ([a-f0-9]{40})$/.exec(title)
-      assert.ok(match,'Malformed develop subject title'); integer(run.id);integer(run.run_attempt)
+      if(!title.startsWith(`Reviewed ${subject}`)) return []
+      const match=new RegExp(`^Reviewed ${subject} at ([a-f0-9]{40})$`).exec(title)
+      assert.ok(match,`Malformed ${subject} subject title`); integer(run.id);integer(run.run_attempt)
       const created=Date.parse(run.created_at);assert.ok(Number.isFinite(created))
       return [{run,pr:0,target:match[1],created}]
     }
@@ -54,8 +57,8 @@ function relevantRuns(runs, prNumber) {
     return [{run,pr:prNumber,target:match[2],created}]
   })
 }
-export function selectLatest(runs, prNumber, attempts=new Map()) {
-  const titles=relevantRuns(runs,prNumber)
+export function selectLatest(runs, prNumber, attempts=new Map(), subject=prNumber===0 ? 'develop' : 'pr') {
+  const titles=relevantRuns(runs,prNumber,subject)
   titles.sort((a,b)=>b.run.id-a.run.id)
   assert.ok(titles.length,'No reviewed run for this PR')
   const newest=titles[0]
@@ -76,13 +79,13 @@ export function selectLatest(runs, prNumber, attempts=new Map()) {
   // a newer failed/pending/different-head dispatch to an older success.
   return newest
 }
-async function selectVerified(client,runs,prNumber) {
-  const relevant=relevantRuns(runs,prNumber).sort((a,b)=>b.run.id-a.run.id)
+async function selectVerified(client,runs,prNumber,subject) {
+  const relevant=relevantRuns(runs,prNumber,subject).sort((a,b)=>b.run.id-a.run.id)
   const attempts=new Map()
   for(const item of relevant.slice(1)) {
     if(item.run.run_attempt>1) attempts.set(item.run.id,await client.json(`actions/runs/${item.run.id}/attempts/${item.run.run_attempt}`))
   }
-  return selectLatest(runs,prNumber,attempts)
+  return selectLatest(runs,prNumber,attempts,subject)
 }
 export function createClient(repository, token, fetcher=fetch) {
   assert.match(repository,/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
@@ -132,7 +135,7 @@ async function list(client, route, field, maximum=300) {
   throw new Error('Incomplete bounded inventory')
 }
 export async function verifyEvidence({repository,prNumber,targetSha,trustedWorkflowSha,token,subject='pr',requirePreview=false}, fetcher=fetch) {
-  assert.ok(['pr','develop'].includes(subject))
+  assert.ok(subjects.includes(subject))
   if(subject==='pr') integer(prNumber); else assert.equal(prNumber,0)
   sha(targetSha);sha(trustedWorkflowSha)
   const client=createClient(repository,token,fetcher)
@@ -146,12 +149,14 @@ export async function verifyEvidence({repository,prNumber,targetSha,trustedWorkf
   }
   const main=await client.json('branches/main')
   assert.equal(main.commit.sha,trustedWorkflowSha,'Main changed: explicitly review/update trusted pin')
-  const branch=subject==='pr' ? pr.base.ref : 'develop'
+  const branch=subject==='pr' ? pr.base.ref : subject
   const currentBase=await client.json(`branches/${branch}`)
-  if(subject==='develop') assert.equal(currentBase.commit.sha,targetSha,'Develop evidence cannot reuse a PR/ancestor SHA')
+  // Main evidence is for the live main tip itself: the pin, the target and the branch head are one SHA.
+  if(subject==='main') assert.equal(trustedWorkflowSha,targetSha,'Main evidence must be for the pinned live main tip')
+  if(subject==='develop' || subject==='main') assert.equal(currentBase.commit.sha,targetSha,`${subject==='main' ? 'Main' : 'Develop'} evidence cannot reuse a PR/ancestor SHA`)
   else validateIncludedBase(await client.json(`compare/${currentBase.commit.sha}...${targetSha}`),currentBase.commit.sha,targetSha)
   const runs=await list(client,`actions/workflows/framebriar-reviewed-ci.yml/runs?event=workflow_dispatch&branch=main`,'workflow_runs')
-  const selected=await selectVerified(client,runs,prNumber)
+  const selected=await selectVerified(client,runs,prNumber,subject)
   assert.equal(selected.target,targetSha,'Latest reviewed attempt targets a different head')
   const run=await client.json(`actions/runs/${selected.run.id}`)
   assert.equal(run.id,selected.run.id)
@@ -207,7 +212,7 @@ export async function verifyEvidence({repository,prNumber,targetSha,trustedWorkf
   assert.equal(freshBase.commit.sha,currentBase.commit.sha);assert.equal(freshMain.commit.sha,trustedWorkflowSha)
   const freshRun=await client.json(`actions/runs/${run.id}`)
   assert.equal(freshRun.run_attempt,run.run_attempt);assert.equal(freshRun.status,'completed');assert.equal(freshRun.conclusion,'success')
-  const latest=await selectVerified(client,await list(client,'actions/workflows/framebriar-reviewed-ci.yml/runs?event=workflow_dispatch&branch=main','workflow_runs'),prNumber)
+  const latest=await selectVerified(client,await list(client,'actions/workflows/framebriar-reviewed-ci.yml/runs?event=workflow_dispatch&branch=main','workflow_runs'),prNumber,subject)
   assert.equal(latest.run.id,run.id);assert.equal(latest.run.run_attempt,run.run_attempt)
   const freshArtifacts=await list(client,`actions/runs/${run.id}/artifacts`,'artifacts')
   const fresh=freshArtifacts.filter(item=>item.name===name)
@@ -220,7 +225,7 @@ if(process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1]) {
     process.exit(1)
   }
   try {
-    const result=await verifyEvidence({repository:process.env.GITHUB_REPOSITORY,subject:process.env.SUBJECT ?? 'pr',prNumber:process.env.SUBJECT==='develop' ? 0 : Number(process.env.PR_NUMBER),targetSha:process.env.TARGET_SHA,trustedWorkflowSha:process.env.TRUSTED_WORKFLOW_SHA,token:process.env.GH_TOKEN,requirePreview:process.env.REQUIRE_PREVIEW==='1'})
+    const result=await verifyEvidence({repository:process.env.GITHUB_REPOSITORY,subject:process.env.SUBJECT ?? 'pr',prNumber:(process.env.SUBJECT ?? 'pr')==='pr' ? Number(process.env.PR_NUMBER) : 0,targetSha:process.env.TARGET_SHA,trustedWorkflowSha:process.env.TRUSTED_WORKFLOW_SHA,token:process.env.GH_TOKEN,requirePreview:process.env.REQUIRE_PREVIEW==='1'})
     console.log(`Verified exact-SHA frontend evidence for ${result.sha}; trusted run ${result.run_id}, attempt ${result.run_attempt}.`)
   } catch {
     // Never print tokens, signed URLs, API bodies, ZIP bytes or assertion values.

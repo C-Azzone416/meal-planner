@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { validateSource, validateEnvironment, validateManifests, manifestEntries, validateIncludedBase } from './policy.mjs'
-const input = {subject:process.env.SUBJECT ?? 'pr',sha:process.env.TARGET_SHA, pr:process.env.PR_NUMBER, workflowSha:process.env.GITHUB_WORKFLOW_SHA, approvedWorkflowSha:process.env.APPROVED_WORKFLOW_SHA, repository:process.env.GITHUB_REPOSITORY, actor:process.env.GITHUB_ACTOR, triggeringActor:process.env.GITHUB_TRIGGERING_ACTOR, event:process.env.GITHUB_EVENT_NAME, ref:process.env.GITHUB_REF, workflowRef:process.env.GITHUB_WORKFLOW_REF}
+import { validateSource, validateEnvironment, manifestPolicy, manifestEntries, validateIncludedBase, subjects } from './policy.mjs'
+const input = {subject:process.env.SUBJECT ?? 'pr',context:process.env.VERIFY_CONTEXT ?? 'reviewed-ci',sha:process.env.TARGET_SHA, pr:process.env.PR_NUMBER, workflowSha:process.env.GITHUB_WORKFLOW_SHA, approvedWorkflowSha:process.env.APPROVED_WORKFLOW_SHA, trustedWorkflowSha:process.env.TRUSTED_WORKFLOW_SHA, repository:process.env.GITHUB_REPOSITORY, actor:process.env.GITHUB_ACTOR, triggeringActor:process.env.GITHUB_TRIGGERING_ACTOR, event:process.env.GITHUB_EVENT_NAME, ref:process.env.GITHUB_REF, workflowRef:process.env.GITHUB_WORKFLOW_REF}
 async function get(route) {
   const response = await fetch(`https://api.github.com/repos/${input.repository}${route ? `/${route}` : ""}`, {headers:{Authorization:`Bearer ${process.env.GH_TOKEN}`, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'}, redirect:'error', signal:AbortSignal.timeout(15000)})
   if (!response.ok) throw new Error('Required GitHub metadata unavailable')
@@ -13,10 +13,10 @@ if(process.env.PREBUILD_REQUESTED==='true') {
 }
 try {
   // All URLs use validated numeric/SHA inputs, never a caller-controlled host.
-  if (!/^[a-f0-9]{40}$/.test(input.sha ?? '') || !['pr','develop'].includes(input.subject) || (input.subject==='pr' && !/^[1-9][0-9]*$/.test(input.pr ?? '')) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repository ?? '')) throw new Error('Invalid inputs')
+  if (!/^[a-f0-9]{40}$/.test(input.sha ?? '') || !subjects.includes(input.subject) || (input.subject==='pr' && !/^[1-9][0-9]*$/.test(input.pr ?? '')) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repository ?? '')) throw new Error('Invalid inputs')
   const [repo, pr, main, run, environment, branches] = await Promise.all([get(''),input.subject==='pr' ? get(`pulls/${input.pr}`) : Promise.resolve(null),get('branches/main'),get(`actions/runs/${process.env.GITHUB_RUN_ID}`),get('environments/framebriar-ci'),get('environments/framebriar-ci/deployment-branch-policies')])
   if (input.subject==='pr' && !['main','develop'].includes(pr?.base?.ref)) throw new Error('Invalid base')
-  const base = await get(`branches/${input.subject==='pr' ? pr.base.ref : 'develop'}`)
+  const base = await get(`branches/${input.subject==='pr' ? pr.base.ref : input.subject}`)
   const evidence = validateSource(input, repo, pr, main, run, base)
   if(input.subject==='pr') validateIncludedBase(await get(`compare/${base.commit.sha}...${input.sha}`),base.commit.sha,input.sha)
   if (process.env.EXPECTED_BASE_SHA && evidence.base_sha !== process.env.EXPECTED_BASE_SHA) throw new Error('Base branch moved')
@@ -28,9 +28,10 @@ try {
   const [pkg, lock] = await Promise.all(entries.map(entry => get(`git/blobs/${entry.sha}`)))
   for (const item of [pkg,lock]) if(item.encoding !== 'base64') throw new Error('Manifest must be a base64 blob')
   const pkgBytes=Buffer.from(pkg.content,'base64'), lockBytes=Buffer.from(lock.content,'base64')
-  Object.assign(evidence, validateManifests(pkgBytes, lockBytes))
+  const privateSdk = manifestPolicy(input.context, pkgBytes, lockBytes)
+  Object.assign(evidence, privateSdk)
   if (process.env.EXPECTED_PACKAGE_HASH && (evidence.package_sha256 !== process.env.EXPECTED_PACKAGE_HASH || evidence.lock_sha256 !== process.env.EXPECTED_LOCK_HASH)) throw new Error('Approved manifests changed')
-  if (process.env.INSTALL_ROOT) {
+  if (process.env.INSTALL_ROOT && evidence.private) {
     fs.mkdirSync(path.join(process.env.INSTALL_ROOT, 'project'), {recursive:true})
     fs.writeFileSync(path.join(process.env.INSTALL_ROOT,'project','package.json'),pkgBytes)
     fs.writeFileSync(path.join(process.env.INSTALL_ROOT,'project','package-lock.json'),lockBytes)

@@ -48,3 +48,23 @@ Relevant schema sources for that future review are [Build Output configuration](
 Run `node --test tools/framebriar-ci/*.test.mjs`, the classifier/required-gate suites, deployment guard suites and `actionlint`. The split tests execute the actual Preview guard for public/private/missing/malformed classifier output, verify its dependency graph prevents credential use and deployment, reject removed prebuild evidence/callers, and assert that only clean evidence metadata is uploaded. Existing current-base, chronology, identity, digest, archive and credential-boundary regressions remain.
 
 The historical 353-test exporter result is not the current test count: exporter tests were removed with the unsupported implementation, and split-boundary regressions were added. Private Preview, migration readiness, provider configuration and live deployment remain unfinished. No merge, pin, credential, migration or deployment change follows automatically from these checks.
+
+## Exact-main evidence subject and isolated Production build plumbing
+
+Source plumbing only. It does not make Production ready and performs no deployment, dispatch, setting, secret, environment or pin change.
+
+Sequence for the `main` subject and the Production `build` job (`deploy-production.yml`):
+
+1. Only the fixed trusted closure is checked out from the workflow commit (`verify.mjs`, `policy.mjs`, `classify-dependency.mjs`, `isolated-install.sh`). No application, target or lifecycle file exists before the reader step.
+2. `verify.mjs` runs with `VERIFY_CONTEXT=production-build` and `SUBJECT=main`: `inputs.sha` must equal the dispatched workflow commit and the live `main` tip, the actor must be the owner, and the `framebriar-ci` environment policy must still hold. The repository variable `FRAMEBRIAR_TRUSTED_WORKFLOW_SHA` is passed as its own input (`TRUSTED_WORKFLOW_SHA`, never `inputs.sha`); it has no default and must be a canonical SHA equal to the target, the dispatched workflow commit and live `main`, so a missing, malformed or stale pin fails even when those three agree. `allow_non_tip` releases fail closed; they are not buildable by this job. The `main`, `develop` and `pr` receipts keep separate identities; there is no stale fallback.
+3. The isolated install is the only step that can read `FRAMEBRIAR_PACKAGE_READ_TOKEN` (`env -i`, `--ignore-scripts`, manifests only). Only then is the target checked out.
+4. Migration readiness, the credential-free lifecycle check and the Vercel build run without the reader or `VERCEL_TOKEN`. `check-output-clean.sh` refuses dependency trees, private SDK sources and credential files in the output before only the compiled output and its non-secret manifest are uploaded.
+
+Residual gates (all still open):
+
+- `check-migration-readiness.sh` still refuses Production while hosted migrations exist. The Bagel Production record and the explicit catalog scope are missing.
+- The `framebriar-ci` approval is the owner's "Agents approve" delegation for that environment only. Each build needs a delegated review and approval.
+- Compiled JavaScript may embed private SDK code. This is not a confidentiality sandbox.
+- Whether `GITHUB_TOKEN` can read the environment policy, and a real Production build, are not verified live.
+- The public/private install classification is fail-closed scaffolding only. It is not a proven usable public Production build: the current postinstall needs the private SDK, and no public-build flow is implemented here.
+- The trusted workflow pin and `main` are unchanged by this code (main/pin stay as approved separately).
