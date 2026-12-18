@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { recipeClient, type RecipeClient, type RecipeEnvelope } from './api'
 import { familySharingClient, type FamilySharingClient } from './sharingClient'
 import { useAuth } from '../auth/AuthProvider'
@@ -20,7 +20,8 @@ export function useRemoteRecipes() { return useContext(Context) }
 export function AccountRecipes({ accountId, children }: { accountId: string; children: ReactNode }) {
   const { getAccessToken, expireSession } = useAuth()
   const active = useRef(true)
-  useEffect(() => { active.current = true; return () => { active.current = false } }, [])
+  // A layout effect, so the flag is set before the child provider's passive effects (re)run, including StrictMode's replay.
+  useLayoutEffect(() => { active.current = true; return () => { active.current = false } }, [])
   // The client invokes this guard only during asynchronous requests, never during render.
   // eslint-disable-next-line react-hooks/refs
   const client = useMemo(() => recipeClient(() => getAccessToken(accountId), expireSession, fetch, () => active.current), [accountId, getAccessToken, expireSession])
