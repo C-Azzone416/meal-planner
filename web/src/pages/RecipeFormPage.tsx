@@ -248,6 +248,7 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
       </>}
       <form className="rx-form" noValidate onSubmit={onSubmit} aria-label={recipe ? 'Edit recipe' : 'Add recipe'}>
         {remote && <p className="inline-note">{recipe && revision === undefined ? 'This is a browser-only recipe. Saving creates a new database copy for your account and keeps the browser original.' : 'Save writes this recipe to your account’s database. Planning and drafts remain in this browser.'}</p>}
+        {recipe && remote?.records.find((item) => item.id === recipe.id)?.familyShared === true && <p className="inline-note" role="note">Shared with your Family. Saving your edits keeps it shared. Use Stop sharing on the recipe page to make it private.</p>}
         {saveError && <div role="alert"><p>{saveError}</p>{createAttempt && !conflict && <p>Retry sends the same recipe once. Fields are locked until the save is confirmed or you leave this form.</p>}{conflict && recipe && <a href={recipePath(recipe.id)} target="_blank" rel="noreferrer">View latest recipe in a new tab before resolving your edits</a>}</div>}
         {errors.length > 0 && <div role="alert" className="rx-summary">
           <h2>{errors.length === 1 ? '1 problem to fix before saving' : `${errors.length} problems to fix before saving`}</h2>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {canonical,digest,inventory,migrationFiles,migrations,relations,createReadiness,verifyReadiness,verifyObservation,parseCanonicalRecord} from './migration-readiness.mjs'
+import {canonical,digest,inventory,migrationFiles,migrations,additionalMigrations,relations,createReadiness,verifyReadiness,verifyObservation,parseCanonicalRecord} from './migration-readiness.mjs'
 import {draftRuntimeGrantSQL,draftRuntimeRelations} from './draft-runtime-policy.mjs'
 const clone=x=>JSON.parse(JSON.stringify(x))
 const now=1800000000000
@@ -31,12 +31,18 @@ for(const [name,mutate] of [
 ])test(`reject ${name}`,()=>{const f=fixture();mutate(f.observations.recipes);assert.throws(()=>verifyObservation('recipes',f.observations.recipes,f.plan.components.recipes))})
 for(const [name,mutate] of [['source',r=>r.sourceSha='d'.repeat(40)],['target',r=>r.target='production'],['branch',r=>r.databaseBranchId='br_other'],['inventory',r=>r.inventorySha256='d'.repeat(64)],['policy',r=>r.policySha256='d'.repeat(64)],['future',r=>r.issuedAtMs=now+5],['long expiry',r=>r.expiresAtMs=now+3600000],['missing schema',r=>delete r.snapshots.recipes]])test(`reject record ${name} even with recomputed digest`,()=>{const f=fixture();const r=createReadiness(f.plan,f.observations,f.provider,now);mutate(r);assert.throws(()=>verifyReadiness(r,f.plan,digest(canonical(r)),f.inv,now+1))})
 test('reject untrusted digest, expiry, wrong provider',()=>{const f=fixture();const r=createReadiness(f.plan,f.observations,f.provider,now);assert.throws(()=>verifyReadiness(r,f.plan,'f'.repeat(64),f.inv,now+1));assert.throws(()=>verifyReadiness(r,f.plan,digest(canonical(r)),f.inv,now+900000));assert.throws(()=>createReadiness(f.plan,f.observations,{...f.provider,databaseBranchId:'other'},now))})
+test('reviewed migration set is exact: components plus 005, 006 and 008 only (007 is unknown)',()=>{
+ assert.deepEqual(Object.values(additionalMigrations).sort(),['hosted/migrations/005_draft_pairing.sql','hosted/migrations/006_draft_review_workflow.sql','hosted/migrations/008_recipe_family_sharing.sql'])
+ assert.deepEqual([...migrationFiles].sort(),[...Object.values(migrations),...Object.values(additionalMigrations)].sort())
+ assert.ok(!migrationFiles.some(p=>p.includes('007_')))
+})
 test('inventory exact, checksum bound, rejects unknown/missing/link sources',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'readiness-'))
  try {
  for(const p of migrationFiles){fs.mkdirSync(path.dirname(path.join(root,p)),{recursive:true});fs.writeFileSync(path.join(root,p),'-- synthetic\n')}
  const first=inventory(root);fs.appendFileSync(path.join(root,migrations.feedback),'-- changed\n');assert.notEqual(inventory(root).sha256,first.sha256)
  fs.writeFileSync(path.join(root,'migrations/999_unknown.sql'),'x');assert.throws(()=>inventory(root));fs.unlinkSync(path.join(root,'migrations/999_unknown.sql'))
+ fs.writeFileSync(path.join(root,'hosted/migrations/007_unreviewed.sql'),'x');assert.throws(()=>inventory(root),/unknown\/missing migration/);fs.unlinkSync(path.join(root,'hosted/migrations/007_unreviewed.sql'))
  fs.unlinkSync(path.join(root,migrations.feedback));assert.throws(()=>inventory(root));fs.symlinkSync(path.join(root,migrations.recipes),path.join(root,migrations.feedback));assert.throws(()=>inventory(root))
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 })
@@ -54,6 +60,24 @@ test('draft runtime grant policy is exact and role-name injection safe',()=>{
  assert.match(sql,/GRANT UPDATE \(revoked_at,last_used_at\) ON public\.draft_send_grants/)
  assert.doesNotMatch(sql,/\b(?:DELETE|TRUNCATE|CREATE ROLE|ALTER ROLE|PASSWORD)\b/)
  for(const role of ['DraftRuntime','draft-runtime','draft_runtime;DROP ROLE owner','',`draft_runtime"`]) assert.throws(()=>draftRuntimeGrantSQL(role))
+})
+
+test('golden baseline is the reviewed composite: 6-file inventory, seven-relation draft policy, 008 only on recipes',()=>{
+ const baseline=JSON.parse(fs.readFileSync('tools/deploy/readiness-baseline-pg18.json','utf8'))
+ const hashes=JSON.parse(fs.readFileSync('tools/deploy/readiness-migration-hashes.json','utf8'))
+ assert.equal(canonical(baseline.inventory),canonical(hashes))
+ assert.deepEqual(hashes.files.map(f=>f.path).sort(),[...migrationFiles].sort())
+ assert.deepEqual(Object.keys(baseline.components).sort(),['draft','feedback','recipes'])
+ assert.deepEqual(baseline.components.draft.relations.map(r=>r.name),[...draftRuntimeRelations].sort())
+ const recipeColumns=baseline.components.recipes.relations.find(r=>r.name==='meal_planner.recipes').columns.map(c=>c.name)
+ for(const column of ['family_group_id','family_shared_at'])assert.ok(recipeColumns.includes(column))
+ // Migration 008 touches only the recipes table and its ledger; the draft runtime policy names no recipe or feedback object.
+ const sql008=fs.readFileSync('hosted/migrations/008_recipe_family_sharing.sql','utf8').replace(/--.*$/gm,'')
+ assert.doesNotMatch(sql008,/draft_|framebriar|public\./)
+ assert.deepEqual([...new Set(sql008.match(/meal_planner\.[a-z_]+/g))].sort(),['meal_planner.recipes','meal_planner.schema_migrations'])
+ const grants=fs.readFileSync('tools/deploy/draft-runtime-grants.sql','utf8').replace(/--.*$/gm,'')
+ assert.doesNotMatch(grants,/meal_planner|recipe|framebriar/)
+ for(const rel of [...baseline.components.recipes.relations,...baseline.components.feedback.relations])assert.ok(!draftRuntimeRelations.includes(rel.name))
 })
 
 test('canonical record parsing rejects ambiguity and oversize',()=>{assert.deepEqual(parseCanonicalRecord('{"a":1}'),{a:1});for(const raw of ['{"a":1,"a":1}','{ "a":1}','{"a":1}x','x'.repeat(131073)])assert.throws(()=>parseCanonicalRecord(raw))})

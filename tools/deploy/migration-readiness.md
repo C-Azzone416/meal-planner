@@ -121,3 +121,21 @@ The draft-role rehearsal additionally applies migrations 004/005/006 in that
 cluster, grants only the reviewed draft policy to a synthetic login, and proves
 the clean catalog inspector sees the same seven-relation snapshot. Granting the
 legacy grant table `SELECT`, or granting review `DELETE`, fails verification.
+
+## Golden baseline provenance (merge of develop b8d376f into the draft prerequisites)
+
+`readiness-baseline-pg18.json` after this merge is a COMPOSITE of two reviewed synthetic baselines, assembled
+without a database, generator run or live catalog. It is a test fixture, not a live readiness record, and not a new
+generated observation. Component sources:
+
+- `inventory`: develop's `readiness-migration-hashes.json` (six files, sha256 `e94418e3...49b249f8`).
+- `components.recipes` and `inspector`: develop's baseline. They observe `meal_planner.recipes`, so they include
+  migration 008. Stripping exactly the two 008 columns and two 008 constraints from them reproduces the draft-branch
+  baseline byte for byte.
+- `components.feedback`: develop's baseline, deep-equal to the draft-branch baseline.
+- `components.draft`: the draft-branch baseline generated from `draft-runtime-grants.sql` (seven relations).
+
+Migration 008 adds `family_group_id`, `family_shared_at` and two checks to `meal_planner.recipes` and one row to its ledger.
+It names no draft object and the draft grants name no recipe or feedback object, so neither side changes the other's
+snapshot. `migration-readiness.test.mjs` asserts these facts. Regenerating with `generate-readiness-baseline.mjs` on a
+disposable PostgreSQL 18 would replace the composite with a true observation and should reproduce it.

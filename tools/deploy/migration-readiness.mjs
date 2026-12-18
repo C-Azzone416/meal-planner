@@ -10,10 +10,18 @@ export const migrations = Object.freeze({
  feedback: 'migrations/002_framebriar.sql',
  draft: 'hosted/migrations/004_draft_ingest.sql',
 })
+// Reviewed source migrations that are not a component's readiness migration. They are
+// inventoried (so source drift is detected and bound into the plan) and applied by the
+// baseline generator, but they add no component and are not inspected as relations.
+export const additionalMigrations = Object.freeze({
+ draftPairing: 'hosted/migrations/005_draft_pairing.sql',
+ draftReview: 'hosted/migrations/006_draft_review_workflow.sql',
+ recipeFamilySharing: 'hosted/migrations/008_recipe_family_sharing.sql',
+})
+// Every reviewed migration the inventory must contain exactly: the component migrations plus the additional ones.
 export const migrationFiles = Object.freeze([
  ...Object.values(migrations),
- 'hosted/migrations/005_draft_pairing.sql',
- 'hosted/migrations/006_draft_review_workflow.sql',
+ ...Object.values(additionalMigrations),
 ])
 export const relations = Object.freeze({
  recipes: ['meal_planner.recipe_creates','meal_planner.recipe_updates','meal_planner.recipes','meal_planner.schema_migrations'],
