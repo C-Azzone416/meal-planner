@@ -97,7 +97,7 @@ function ddlViolations(raw){
  if(statements[0]!=='BEGIN'||statements.at(-1)!=='COMMIT')found.push('not a single transaction')
  return found
 }
-test('009 touches only its own budget table and the ledger, and grants nothing',()=>{
+test('009 touches only its own budget table and the ledger, and contains no GRANT or runtime grant',()=>{
  assert.deepEqual(ddlViolations(fs.readFileSync(sql009Path,'utf8')),[])
  const good=fs.readFileSync(sql009Path,'utf8')
  for(const [name,mutate] of [
@@ -120,7 +120,7 @@ test('009 is outside every readiness component: policy relations and the golden 
  for(const [component,policy] of Object.entries(relations))assert.ok(!policy.some(r=>r.includes('recipe_extract_mock_budget')),component)
  for(const component of Object.values(baseline.components)){
   assert.ok(!component.relations.some(r=>r.name.includes('recipe_extract_mock_budget')))
-  assert.deepEqual(component.unrelatedAccess,[]) // the runtime role reaches nothing outside its reviewed relations
+  assert.deepEqual(component.unrelatedAccess,[]) // the reviewed STATIC composite fixture records no unrelated access; this is not a database observation
  }
  const grants=fs.readFileSync('tools/deploy/draft-runtime-grants.sql','utf8')
  assert.doesNotMatch(grants,/recipe_extract_mock_budget/)

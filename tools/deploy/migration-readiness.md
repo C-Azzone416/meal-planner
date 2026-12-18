@@ -128,7 +128,7 @@ legacy grant table `SELECT`, or granting review `DELETE`, fails verification.
 without a database, generator run or live catalog. It is a test fixture, not a live readiness record, and not a new
 generated observation. Component sources:
 
-- `inventory`: develop's `readiness-migration-hashes.json` (six files, sha256 `e94418e3d0103160b0d44e05b0326057297188c248e8a0386ab218a0c1b249f8`).
+- `inventory` (HISTORICAL, as of that merge; superseded by the seven-file inventory in "Inventory update for 009" below): develop's `readiness-migration-hashes.json` (six files, sha256 `e94418e3d0103160b0d44e05b0326057297188c248e8a0386ab218a0c1b249f8`).
 - `components.recipes` and `inspector`: develop's baseline. They observe `meal_planner.recipes`, so they include
   migration 008. Stripping exactly the two 008 columns and two 008 constraints from them reproduces the draft-branch
   baseline byte for byte.
@@ -145,8 +145,9 @@ disposable PostgreSQL 18 would replace the composite with a true observation and
 `hosted/migrations/009_recipe_extract_mock.sql` creates the private-Preview recipe-extraction mock budget table
 `meal_planner.recipe_extract_mock_budget` and one `meal_planner.schema_migrations` row (version 9). It was renumbered from
 an earlier unreviewed `007` name, which this inventory rejects and still rejects (an explicit test keeps `007` unknown).
-The renumbering is not a workaround for any prohibition: nothing here applies 007 or 009 anywhere, no workflow runs it,
-and no runtime grant is added. Adding it was done by hand, without a database, generator or live catalog:
+The renumbering is not a workaround for any prohibition: nothing here applies 007 or 009 to any live or target database, no application or deployment job runs it
+(ephemeral CI integration fixtures and the opt-in disposable-cluster readiness rehearsal may execute 009 in test databases
+only), and no runtime grant is added. Adding it was done by hand, without a database, generator or live catalog:
 
 - `additionalMigrations` gains `009` only. It is not a readiness component; `relations.recipes` keeps its four relations.
 - `readiness-migration-hashes.json`, the inventory inside `readiness-baseline-pg18.json`, and
@@ -156,8 +157,9 @@ and no runtime grant is added. Adding it was done by hand, without a database, g
   (`components`, `inspector`, `postgresMajor`, `version`) is unchanged, and the six existing file hashes are unchanged.
 - The baseline remains the composite fixture described above, not a new PostgreSQL 18 observation. By inspection (not
   observation) a regeneration should still reproduce the same components: 009 creates no object in any component policy,
-  and it grants nothing, so the runtime role keeps no access to the budget table (`unrelatedAccess` stays `[]`).
-  Default privileges and live catalog behavior of a target database are unproven here.
+  and it contains no GRANT (it revokes PUBLIC access to the new table), so the migration itself gives the runtime role no
+  access to the budget table (`unrelatedAccess` stays `[]` in this static fixture, which is not an observation). Owner
+  and default-privilege outcomes and live catalog behavior of a target database are unproven here.
 - `check-migration-readiness.sh`, the inspector SQL, `verifyObservation` and the forbidden-privilege checks are unchanged.
   Inventory membership binds a file hash only. It is not evidence that 009 was applied and not an approval to apply it.
   A runtime `SELECT, UPDATE` grant on the budget table is deliberately absent; it would make `unrelatedAccess` non-empty for
