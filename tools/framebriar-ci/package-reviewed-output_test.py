@@ -25,7 +25,7 @@ class Packaging(unittest.TestCase):
         self.fixture.put('diagnostics/cli_traces.json',b'not publishable')
         digest=p.package(self.root,self.out,'a'*40)
         with tarfile.open(self.out/'build-output.tar') as tar:
-            self.assertEqual(len(tar.getmembers()),27)
+            self.assertEqual(len(tar.getmembers()),29)
             self.assertTrue(all(i.isfile() for i in tar.getmembers()))
             self.assertFalse(any('diagnostics' in i.name or 'project.json' in i.name for i in tar.getmembers()))
             self.assertEqual(tar.getmember('.vercel/output/functions/api/health.func/bootstrap').mode,0o755)

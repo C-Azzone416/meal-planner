@@ -13,6 +13,7 @@ import (
 	"github.com/C-Azzone416/meal-planner/internal/core/draft"
 	"github.com/C-Azzone416/meal-planner/internal/core/version"
 	"github.com/C-Azzone416/meal-planner/internal/localclient"
+	"github.com/C-Azzone416/meal-planner/internal/prodsender"
 )
 
 type handlers struct {
@@ -172,7 +173,7 @@ func (h *handlers) register(s *mcp.Server) {
 		InputSchema: obj(map[string]any{}),
 		Annotations: annotations(true, false),
 	}, h.status)
-	if h.cfg.sender != nil {
+	if h.cfg.sender != nil && h.cfg.prod == nil {
 		addTool(h, s, &mcp.Tool{
 			Name:        ToolDraftSend,
 			Description: "Explicitly propose one immutable local draft revision to the pinned Preview account. The signed-in owner must independently approve this exact snapshot in the browser before it is saved. Repeating the same ID and revision safely polls or resumes the same operation. No credential is accepted or returned.",
@@ -182,6 +183,62 @@ func (h *handlers) register(s *mcp.Server) {
 			}, "id", "expected_revision"),
 			Annotations: sendAnnotations(),
 		}, h.send)
+	}
+	if h.cfg.prod != nil && h.cfg.sender == nil {
+		addTool(h, s, &mcp.Tool{
+			Name:        ToolDraftSendProduction,
+			Description: "PRODUCTION. Explicitly propose one immutable local draft revision to the pinned PRODUCTION account. The signed-in owner must independently approve this exact revision and content hash in the browser. Repeating the same ID and revision safely polls or resumes the same operation. No credential is accepted or returned.",
+			InputSchema: obj(map[string]any{
+				"id":                prop("string", idDesc),
+				"expected_revision": prop("integer", "The exact local revision to propose to PRODUCTION. If the draft changed, nothing is sent."),
+			}, "id", "expected_revision"),
+			Annotations: sendAnnotations(),
+		}, h.sendProduction)
+	}
+	if h.cfg.onenotemock != nil {
+		h.registerOneNoteMock(s)
+	}
+	if h.cfg.onenotepdf != nil {
+		h.registerOneNotePDF(s)
+	}
+}
+
+func (h *handlers) sendProduction(ctx context.Context, in sendArgs) outcome {
+	if h.cfg.prod == nil || h.cfg.sender != nil {
+		return outcome{err: &draft.Error{Category: draft.CategoryIO, Code: "send_unavailable", Message: "Production sending is unavailable"}, id: in.ID}
+	}
+	if !draft.ValidID(in.ID) || in.ExpectedRevision < 1 || in.ExpectedRevision > draft.MaxRevision {
+		return outcome{err: argumentsError(), id: in.ID}
+	}
+	local, err := h.svc.Get(ctx, in.ID)
+	if err != nil {
+		return outcome{err: err, id: in.ID}
+	}
+	if local.Revision != in.ExpectedRevision {
+		return outcome{err: &draft.Error{Category: draft.CategoryConflict, Code: draft.CodeRevisionMismatch,
+			Message: "the draft changed since the revision selected for sending; read it again before sending", CurrentRevision: local.Revision}, id: in.ID}
+	}
+	result, err := h.cfg.prod.Send(ctx, local, in.ExpectedRevision)
+	if err != nil {
+		return outcome{err: prodSendError(err), id: in.ID}
+	}
+	return outcome{value: map[string]any{"send": result}, id: in.ID}
+}
+
+func prodSendError(err error) error {
+	switch {
+	case errors.Is(err, prodsender.ErrDenied):
+		return &draft.Error{Category: draft.CategoryConflict, Code: "send_denied", Message: "the owner denied this Production draft send"}
+	case errors.Is(err, prodsender.ErrExpired):
+		return &draft.Error{Category: draft.CategoryConflict, Code: "send_expired", Message: "the owner approval window expired; start a new Production send"}
+	case errors.Is(err, prodsender.ErrRevisionChanged):
+		return &draft.Error{Category: draft.CategoryConflict, Code: draft.CodeRevisionMismatch, Message: "the draft changed since the revision selected for sending; read it again before sending"}
+	case errors.Is(err, prodsender.ErrCredentialMissing):
+		return &draft.Error{Category: draft.CategoryIO, Code: "send_not_connected", Message: "Production sending is not connected for this account"}
+	case errors.Is(err, context.Canceled):
+		return &draft.Error{Category: draft.CategoryIO, Code: draft.CodeCanceled, Message: "the send was cancelled before completion"}
+	default:
+		return &draft.Error{Category: draft.CategoryIO, Code: "send_unavailable", Message: "Production did not confirm this send; retry the same draft revision"}
 	}
 }
 
@@ -291,8 +348,17 @@ func (h *handlers) status(ctx context.Context, _ statusArgs) outcome {
 			exists, private = info.DataDirExists, info.PrivatePermissions
 		}
 		operations := append([]string(nil), Operations...)
-		if h.cfg.sender != nil {
+		if h.cfg.sender != nil && h.cfg.prod == nil {
 			operations = append(operations, ToolDraftSend)
+		}
+		if h.cfg.prod != nil && h.cfg.sender == nil {
+			operations = append(operations, ToolDraftSendProduction)
+		}
+		if h.cfg.onenotemock != nil {
+			operations = append(operations, ToolOneNoteMockStatus, ToolOneNoteMockReadPage)
+		}
+		if h.cfg.onenotepdf != nil {
+			operations = append(operations, ToolOneNotePDFStatus, ToolOneNotePDFImport)
 		}
 		return outcome{value: map[string]any{
 			"binary":                    ServerName,
