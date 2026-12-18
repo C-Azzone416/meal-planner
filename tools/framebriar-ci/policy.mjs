@@ -1,26 +1,51 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { classifyDependency } from './classify-dependency.mjs'
 export const workflowPath = '.github/workflows/framebriar-reviewed-ci.yml'
+// The Production build job reuses the same validator in an explicit, closed context. Only subject 'main' may use it.
+export const productionWorkflowPath = '.github/workflows/deploy-production.yml'
+export const subjects = ['pr','develop','main']
 export const sha256 = value => createHash('sha256').update(value).digest('hex')
 const sha = value => assert.match(value ?? '', /^[a-f0-9]{40}$/, 'Full lowercase SHA required')
 export function validateSource(input, repo, pr, main, run, base) {
   sha(input.sha); sha(input.workflowSha); sha(input.approvedWorkflowSha)
   const subject=input.subject ?? 'pr'
-  assert.ok(['pr','develop'].includes(subject),'Unsupported subject')
+  assert.ok(subjects.includes(subject),'Unsupported subject')
+  const context=input.context ?? 'reviewed-ci'
+  assert.ok(['reviewed-ci','production-build'].includes(context),'Unsupported context')
+  assert.ok(context==='reviewed-ci' || subject==='main','The Production build context is for the exact main subject only')
+  const expectedPath=context==='production-build' ? productionWorkflowPath : workflowPath
   assert.equal(repo.full_name, input.repository)
   assert.equal(repo.owner.type, 'User', 'This policy is for a sole-owner personal repository')
   assert.equal(input.actor, repo.owner.login, 'Only the owner may dispatch')
   assert.equal(input.triggeringActor, repo.owner.login, 'Only the owner may rerun')
   assert.equal(input.event, 'workflow_dispatch')
   assert.equal(input.ref, 'refs/heads/main')
-  assert.equal(input.workflowRef, `${input.repository}/${workflowPath}@refs/heads/main`)
+  assert.equal(input.workflowRef, `${input.repository}/${expectedPath}@refs/heads/main`)
   assert.equal(input.approvedWorkflowSha, input.workflowSha, 'Unapproved workflow revision')
+  if(context==='production-build') {
+    // The repository-variable pin (vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA) is an independent input here: no default and no
+    // fallback to the target. It must be a canonical SHA and equal target == dispatched workflow == live main.
+    sha(input.trustedWorkflowSha)
+    assert.equal(input.trustedWorkflowSha, input.sha, 'Trusted workflow pin differs from the target')
+    assert.equal(input.trustedWorkflowSha, input.workflowSha, 'Trusted workflow pin differs from the dispatched workflow')
+    assert.equal(input.trustedWorkflowSha, main.commit.sha, 'Trusted workflow pin differs from live main')
+  }
   assert.equal(main.commit.sha, input.workflowSha, 'Trusted main moved; dispatch and approve a new run')
   assert.equal(run.event, 'workflow_dispatch')
   assert.equal(run.head_sha, input.workflowSha)
-  assert.equal(run.path, workflowPath)
+  assert.equal(run.path, expectedPath)
   assert.equal(run.repository.full_name, input.repository)
   assert.equal(run.actor.login, repo.owner.login)
+  if(subject==='main') {
+    // Validation only. The subject is the LIVE main tip itself: target == dispatched workflow commit == main tip. No
+    // ancestor, branch, PR or develop receipt can stand in for it.
+    assert.equal(input.pr ?? '', '', 'Main subject must not reuse PR identity')
+    assert.equal(input.sha, input.workflowSha, 'Main subject must be the dispatched workflow commit')
+    assert.equal(base.name,'main'); assert.equal(base.commit.sha,input.sha,'Main head moved')
+    assert.equal(main.commit.sha,input.sha,'Main head moved')
+    return {subject,sha:input.sha,workflow_sha:input.workflowSha,pr:0,base:'main',base_sha:input.sha}
+  }
   if(subject==='develop') {
     assert.equal(input.pr ?? '', '', 'Develop subject must not reuse PR identity')
     assert.equal(base.name,'develop'); assert.equal(base.commit.sha,input.sha,'Develop head moved')
@@ -73,6 +98,17 @@ export function validateManifests(pkgBytes, lockBytes) {
   }
   return { package_sha256: sha256(pkgBytes), lock_sha256: sha256(lockBytes) }
 }
+// Manifest policy for a context. Only the Production build may legitimately build a source that does not use the
+// private SDK, and only when the SAME classifier the ordinary CI uses says so (malformed, ambiguous or partial
+// manifests throw and never select the public path). Every other context requires the exact reviewed private
+// manifests. A private source is ALWAYS validated by the strict registry/integrity policy.
+export function manifestPolicy(context, pkgBytes, lockBytes) {
+  assert.ok(['reviewed-ci','production-build'].includes(context ?? 'reviewed-ci'),'Unsupported context')
+  const privateSdk = context==='production-build' ? classifyDependency(pkgBytes.toString('utf8'), lockBytes.toString('utf8')) : true
+  assert.equal(typeof privateSdk,'boolean')
+  if (privateSdk) return {...validateManifests(pkgBytes, lockBytes), private:true}
+  return {package_sha256:sha256(pkgBytes), lock_sha256:sha256(lockBytes), private:false}
+}
 export function validateResults(results, evidence) {
   assert.deepEqual(results, {validate:'success', frontend:'success'}, 'Missing or failed frontend evidence')
   sha(evidence.sha); sha(evidence.workflow_sha)
@@ -83,7 +119,7 @@ export function validateResults(results, evidence) {
 // Pure verification for a future no-secret PR gate. Check names alone are never evidence.
 export function validateBridge({repository, owner, pr, currentBase, trustedWorkflowSha, run, jobs, artifact, evidence, subject='pr'}) {
   sha(trustedWorkflowSha)
-  assert.ok(['pr','develop'].includes(subject))
+  assert.ok(subjects.includes(subject))
   assert.equal(evidence.subject ?? 'pr',subject,'Subject mismatch')
   if(subject==='pr') {
     assert.equal(pr.state, 'open')
@@ -119,6 +155,11 @@ export function validateBridge({repository, owner, pr, currentBase, trustedWorkf
     assert.equal(evidence.pr, pr.number)
     assert.equal(evidence.sha, pr.head.sha, 'Frontend evidence is for a different PR head')
     assert.equal(currentBase.name, pr.base.ref)
+  } else if(subject==='main') {
+    assert.equal(evidence.pr,0)
+    assert.equal(currentBase.name,'main')
+    assert.equal(evidence.sha,currentBase.commit.sha,'Main head moved')
+    assert.equal(evidence.sha,trustedWorkflowSha,'Main evidence must be for the pinned live main tip')
   } else {
     assert.equal(evidence.pr,0)
     assert.equal(currentBase.name,'develop')

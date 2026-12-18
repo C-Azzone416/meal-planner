@@ -1,5 +1,5 @@
 name: Framebriar reviewed validation and optional Preview
-run-name: ${{ inputs.subject == 'develop' && format('Reviewed develop at {0}', inputs.sha) || format('Reviewed PR {0} at {1}', inputs.pr, inputs.sha) }}
+run-name: ${{ inputs.subject == 'develop' && format('Reviewed develop at {0}', inputs.sha) || (inputs.subject == 'main' && format('Reviewed main at {0}', inputs.sha) || format('Reviewed PR {0} at {1}', inputs.pr, inputs.sha)) }}
 on:
   workflow_dispatch:
     inputs:
@@ -9,17 +9,17 @@ on:
         default: false
         required: true
       subject:
-        description: Reviewed PR head or exact merged develop head
+        description: Reviewed PR head, exact merged develop head, or the exact LIVE main tip (validation only, never Preview)
         type: choice
-        options: [pr, develop]
+        options: [pr, develop, main]
         default: pr
         required: true
       pr:
-        description: Same-repository open PR number (leave empty for develop)
+        description: Same-repository open PR number (leave empty for develop and main)
         type: string
         required: false
       sha:
-        description: Exact current PR head SHA approved for private SDK access
+        description: Exact current PR head SHA (main subject - the live main tip, equal to workflow_sha) approved for private SDK access
         type: string
         required: true
       workflow_sha:
@@ -128,6 +128,7 @@ jobs:
           node --test tools/deploy/check-migration-readiness.test.mjs
           node --test tools/deploy/draft-*.test.mjs
           node --test tools/deploy/readiness-*.test.mjs tools/deploy/migration-readiness.test.mjs
+          node --test tools/deploy/check-output-clean.test.mjs tools/deploy/production-build-workflow.test.mjs
           bash tools/deploy/vercel-evidence_test.sh
           bash tools/deploy/runbook-token_test.sh
           bash tools/deploy/check-pulled-env_test.sh
