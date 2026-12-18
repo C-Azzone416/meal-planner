@@ -202,11 +202,20 @@ jobs:
       SHA: ${{ inputs.sha }}
       VERSION: ${{ inputs.version }}
     steps:
-      # Trusted workflow code only. The target is not checked out until after the install step.
+      # Trusted workflow code only: the exact import closure of verify.mjs (policy.mjs -> classify-dependency.mjs) and
+      # the install helper, from the commit that defines this workflow. No application, target or lifecycle file
+      # exists on disk before the package-reader step. The target is not checked out until after the install step.
       - name: Check out trusted workflow code only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
+          sparse-checkout: |
+            tools/framebriar-ci/verify.mjs
+            tools/framebriar-ci/policy.mjs
+            tools/framebriar-ci/classify-dependency.mjs
+            tools/framebriar-ci/isolated-install.sh
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
           persist-credentials: false
           path: trusted
 
