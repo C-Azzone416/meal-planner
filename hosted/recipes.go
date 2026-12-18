@@ -73,6 +73,9 @@ type RecipeEnvelope struct {
 	CreatedAt time.Time     `json:"createdAt"`
 	UpdatedAt time.Time     `json:"updatedAt"`
 	Content   RecipeContent `json:"content"`
+	// FamilyShared is true only after the owner explicitly shared this saved recipe.
+	// It is false (and omitted) for every private recipe.
+	FamilyShared bool `json:"familyShared,omitempty"`
 }
 
 var (

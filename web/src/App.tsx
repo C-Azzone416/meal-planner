@@ -22,6 +22,7 @@ import { AppShell } from './components/AppShell'
 import { RouteFocus } from './components/RouteFocus'
 import { PageSkeleton } from './components/StateCard'
 import { AccountRecipes, useRemoteRecipes } from './recipes/RemoteRecipes'
+import { CookTimers } from './pages/StepTimer'
 import { PlannerProvider } from './planner/store'
 import type { StorageLike } from './planner/persist'
 import {
@@ -63,7 +64,7 @@ function ProtectedShell({ storage }: { storage?: StorageLike | null }) {
 function HostedPlanner({ accountId, storage, children }: { accountId: string; storage?: StorageLike | null; children: ReactNode }) {
   const remote = useRemoteRecipes()
   const recipes = useMemo(() => remote?.records.map((record) => ({ ...record.content, id: record.id })) ?? [], [remote?.records])
-  return <PlannerProvider accountId={accountId} storage={storage} externalRecipes={recipes}>{children}</PlannerProvider>
+  return <PlannerProvider accountId={accountId} storage={storage} externalRecipes={recipes}><CookTimers>{children}</CookTimers></PlannerProvider>
 }
 
 function SignInRoute() {
