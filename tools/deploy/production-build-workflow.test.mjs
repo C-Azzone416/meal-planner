@@ -11,6 +11,8 @@ const read = name => fs.readFileSync(`.github/workflows/${name}.yml`, 'utf8')
 const prod = read('deploy-production')
 const jobBody = (workflow, name) => workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z][a-z-]*:\n/)[0]
 const build = jobBody(prod, 'build')
+// comments may talk about tokens, installs and deletion; the guards below inspect only executable/configured lines
+const code = text => text.split('\n').filter(line => !/^\s*#/.test(line)).join('\n')
 const steps = text => text.split(/(?=^      - )/m).filter(block => block.startsWith('      - '))
 const stepNamed = (text, fragment) => {
   const found = steps(text).filter(block => block.includes(`name: ${fragment}`))
@@ -29,8 +31,8 @@ test('Production build is bound to the human-only framebriar-ci environment with
 })
 
 test('VERCEL_TOKEN never reaches the build job; the package reader exists in exactly one install step', () => {
-  assert.doesNotMatch(build, /VERCEL_TOKEN/)
-  assert.equal(build.split('secrets.').length - 1, 1)
+  assert.doesNotMatch(code(build), /VERCEL_TOKEN/)
+  assert.equal(code(build).split('secrets.').length - 1, 1)
   const install = stepNamed(build, 'Isolated registry install only')
   assert.match(install, /secrets\.FRAMEBRIAR_PACKAGE_READ_TOKEN/)
   assert.match(install, /if: steps\.source\.outputs\.private == 'true'/)
@@ -133,12 +135,12 @@ test('Production build verifies the exact main subject and never prepares or gue
   const verify = stepNamed(build, 'Verify exact live main, owner and environment policy; select private or public install')
   for (const line of ['VERIFY_CONTEXT: production-build', 'SUBJECT: main', 'TARGET_SHA: ${{ inputs.sha }}', 'APPROVED_WORKFLOW_SHA: ${{ inputs.sha }}', "PR_NUMBER: ''"]) assert.ok(verify.includes(line), line)
   assert.match(verify, /run: node trusted\/tools\/framebriar-ci\/verify\.mjs/)
-  assert.doesNotMatch(prod, /prepare-build\.mjs|FRAMEBRIAR_ENABLED|FRAMEBRIAR_ALLOWED_ORIGIN|FRAMEBRIAR_APP_ID|FRAMEBRIAR_ENVIRONMENT|FRAMEBRIAR_SCREENSHOTS/)
+  assert.doesNotMatch(code(prod), /prepare-build\.mjs|FRAMEBRIAR_ENABLED|FRAMEBRIAR_ALLOWED_ORIGIN|FRAMEBRIAR_APP_ID|FRAMEBRIAR_ENVIRONMENT|FRAMEBRIAR_SCREENSHOTS/)
 })
 
 test('migration readiness guard is unchanged: unconditional, single, before the build, no skip or ignored failure', () => {
   const guard = stepNamed(build, 'Verify manual migration readiness')
-  assert.equal(guard.trim(), `- name: Verify manual migration readiness\n        run: bash tools/deploy/check-migration-readiness.sh .\n        working-directory: target`)
+  assert.equal(code(guard).trim(), `- name: Verify manual migration readiness\n        run: bash tools/deploy/check-migration-readiness.sh .\n        working-directory: target`)
   assert.equal(build.split('check-migration-readiness.sh').length - 1, 1)
   assert.doesNotMatch(build, /continue-on-error|if: always\(\)|\|\| true/)
 })
@@ -160,7 +162,7 @@ test('only compiled output and the non-secret manifest are uploaded; the output 
 
 test('workflow text uses no eval and no broad or variable-expanded deletion', () => {
   for (const text of [build, fs.readFileSync('tools/framebriar-ci/isolated-install.sh', 'utf8'), fs.readFileSync('tools/deploy/check-output-clean.sh', 'utf8')]) {
-    assert.doesNotMatch(text, /\beval\b|rm\s+-[a-zA-Z]*r|rm\s+-[a-zA-Z]*f/)
+    assert.doesNotMatch(code(text), /\beval\b|rm\s+-[a-zA-Z]*r|rm\s+-[a-zA-Z]*f/)
   }
 })
 

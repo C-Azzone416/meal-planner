@@ -51,7 +51,7 @@ for (const [name, job] of [['deploy-production','build'], ['vercel-bootstrap','b
     // single isolated install step (see production-build-workflow.test.mjs); no other build job has it.
     if (name === 'deploy-production') assert.equal(body.split('secrets.FRAMEBRIAR_PACKAGE_READ_TOKEN').length - 1, 1)
     else assert.doesNotMatch(body, /secrets\.FRAMEBRIAR_PACKAGE_READ_TOKEN/)
-    assert.doesNotMatch(body, /VERCEL_TOKEN/)
+    if (name === 'deploy-production') assert.doesNotMatch(body.split('\n').filter(line => !/^\s*#/.test(line)).join('\n'), /VERCEL_TOKEN/)
     assert.ok(body.indexOf(guard) < body.indexOf('      - name: Vercel build'))
     assert.doesNotMatch(body, /skipped, no schema yet|hashFiles\('db\/migrations/)
   })

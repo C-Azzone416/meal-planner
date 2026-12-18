@@ -17,7 +17,7 @@ function tree(files) {
   for (const [name, data] of Object.entries(files)) {
     const full = path.join(out, name)
     fs.mkdirSync(path.dirname(full), {recursive: true})
-    if (data && data.link) fs.symlinkSync(data.link, full); else fs.writeFileSync(full, data)
+    if (data && typeof data === 'object') fs.symlinkSync(data.link, full); else fs.writeFileSync(full, data)
   }
   return {root, out}
 }

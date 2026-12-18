@@ -123,7 +123,8 @@ for (const [name, mutate, options] of [
 
 test('the helper contains no eval, trap string, glob deletion or variable-rooted recursive removal', () => {
   const text = fs.readFileSync(script, 'utf8')
-  assert.doesNotMatch(text, /\beval\b|trap\s+['"]|\brm\s|\brm$|rm -|-exec/m)
+  const code = text.split('\n').filter(line => !/^\s*#/.test(line)).join('\n')
+  assert.doesNotMatch(code, /\beval\b|trap\s+['"]|\brm\s|\brm$|rm -|-exec/m)
   assert.match(text, /trap cleanup EXIT/)
   assert.match(text, /mktemp -d "\$temp_real\/pkg-reader\.XXXXXX"/)
   assert.match(text, /find "\$scratch" -mindepth 1 -delete/)
