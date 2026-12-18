@@ -69,24 +69,28 @@ const expectedRule=rule=>{
  }catch{return false}
 }
 const fold=value=>value.toLowerCase()
+// Positive eq/inc values are case-folded: folding can only add matches, so a rule is never falsely proved disjoint.
+// Negated neq/ninc values are NOT folded: a negation matches everything except its values, so a folded match would
+// wrongly exclude a request the rule still matches (neq 'post' still matches POST). They stay raw and are compared exactly.
 const comparableValues=condition=>{
- if(condition.op==='eq'||condition.op==='neq')return typeof condition.value==='string'?[fold(condition.value)]:null
- if(condition.op==='inc'||condition.op==='ninc')return Array.isArray(condition.value)&&condition.value.every(item=>typeof item==='string')?condition.value.map(fold):null
+ const negated=condition.op==='neq'||condition.op==='ninc'
+ const keep=negated?value=>value:fold
+ if(condition.op==='eq'||condition.op==='neq')return typeof condition.value==='string'?[keep(condition.value)]:null
+ if(condition.op==='inc'||condition.op==='ninc')return Array.isArray(condition.value)&&condition.value.every(item=>typeof item==='string')?condition.value.map(keep):null
  return null
 }
 const disjointScalar=(condition,type,target)=>{
  if(condition.type!==type||condition.neg===true||!(condition.key===undefined||condition.key===''))return false
  const list=comparableValues(condition);if(!list)return false
- const folded=fold(target)
- if(condition.op==='eq'||condition.op==='inc')return !list.includes(folded)
- if(condition.op==='neq'||condition.op==='ninc')return list.includes(folded)
+ if(condition.op==='eq'||condition.op==='inc')return !list.includes(fold(target))
+ if(condition.op==='neq'||condition.op==='ninc')return list.includes(target) // exact, case-sensitive
  return false
 }
 const disjointPaths=condition=>{
  if(condition.type!=='path'||condition.neg===true||!(condition.key===undefined||condition.key===''))return false
  const list=comparableValues(condition);if(!list)return false
  if(condition.op==='eq'||condition.op==='inc')return paths.every(path=>!list.includes(fold(path)))
- if(condition.op==='neq'||condition.op==='ninc')return paths.every(path=>list.includes(fold(path)))
+ if(condition.op==='neq'||condition.op==='ninc')return paths.every(path=>list.includes(path)) // exact, case-sensitive
  return false
 }
 const mayIntersect=rule=>{

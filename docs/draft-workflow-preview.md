@@ -144,9 +144,11 @@ transactions set an eight-second statement timeout and three-second lock timeout
 The atomic browser decision begins with twelve-second statement and three-second
 lock timeouts; its approval path then enters hosted-draft insertion, which
 tightens the transaction-local statement timeout to eight seconds. Pairing
-creation and grant listing/revocation are single database calls that rely on the
-ten-second pairing-handler context; hosted review/link similarly rely on the
-twelve-second owner-draft handler context. The unwired
+creation runs its own transaction under a per-environment/issuer advisory lock
+with eight-second statement and three-second lock timeouts; grant listing and
+revocation are single database calls that rely on the ten-second pairing-handler
+context; hosted review/link similarly rely on the twelve-second owner-draft
+handler context. The unwired
 `AuthenticateDraftProposal` seam has no local timeout and accepts its caller's
 context, so any future caller must supply a bounded context before activation.
 These source limits do not replace an edge throttle or establish an upload
