@@ -59,6 +59,8 @@ func (o *mcOut) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func (o *mcOut) text() string { o.mu.Lock(); defer o.mu.Unlock(); return o.all.String() }
+
 type mcServer struct {
 	t      *testing.T
 	in     *io.PipeWriter
@@ -123,6 +125,8 @@ type mcResult struct {
 	raw   string
 }
 
+func (r mcResult) state() string { s, _ := r.data["state"].(string); return s }
+
 func (r mcResult) code() string {
 	e, _ := r.data["error"].(map[string]any)
 	c, _ := e["code"].(string)
@@ -154,4 +158,14 @@ func (s *mcServer) close() {
 	case <-time.After(15 * time.Second):
 		s.t.Fatal("server did not stop")
 	}
+}
+
+// listedTools returns the tool names of the tools/list response (id 2) in a decoded frame map.
+func listedTools(t *testing.T, resp map[int]map[string]any) []string {
+	t.Helper()
+	var names []string
+	for _, tool := range resp[2]["result"].(map[string]any)["tools"].([]any) {
+		names = append(names, tool.(map[string]any)["name"].(string))
+	}
+	return names
 }

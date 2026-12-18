@@ -59,28 +59,39 @@ func TestPackageIsPureParserOnly(t *testing.T) {
 	}
 }
 
-// TestNoNativeAccessibilitySourceUnderOneNote walks the whole internal/onenote tree: no cgo, Objective-C, C
-// header or assembly source and no Go file that imports "C" or names the Accessibility framework may exist.
+// TestNoNativeAccessibilitySourceUnderOneNote walks the whole internal/onenote tree: no Accessibility API
+// reference may appear anywhere, and no cgo, Objective-C, C header or assembly source may exist outside
+// internal/onenote/pdfimport (whose only cgo file is the PDFKit text-extraction worker, with no Accessibility use).
 func TestNoNativeAccessibilitySourceUnderOneNote(t *testing.T) {
+	axMarkers := []string{"ApplicationServices", "AXUIElement", "AXIsProcessTrusted", "kAXTrusted", "AXObserver", "AXValueGetValue"}
 	err := filepath.WalkDir("..", func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
+		inPDF := strings.HasPrefix(filepath.ToSlash(p), "../pdfimport/")
 		switch filepath.Ext(p) {
 		case ".m", ".mm", ".h", ".c", ".s":
 			t.Errorf("native source file %s", p)
 		case ".go":
-			if strings.HasSuffix(p, "_test.go") {
-				return nil
-			}
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return err
 			}
 			src := string(b)
-			for _, bad := range []string{"import \"C\"", "#cgo", "ApplicationServices", "AXUIElement", "AXIsProcessTrusted"} {
-				if strings.Contains(src, bad) {
-					t.Errorf("%s contains %q", p, bad)
+			bad := append([]string(nil), axMarkers...)
+			if !inPDF {
+				bad = append(bad, "import \"C\"", "#cgo")
+			}
+			if strings.HasSuffix(p, "_test.go") {
+				// test sources may NAME the markers (this guard does); they may not import C.
+				bad = []string{"import \"C\""}
+				if inPDF {
+					bad = nil
+				}
+			}
+			for _, m := range bad {
+				if strings.Contains(src, m) {
+					t.Errorf("%s contains %q", p, m)
 				}
 			}
 		}
