@@ -35,6 +35,8 @@ tip="$(head_sha)"
 
 # ---- Part 1: stub scanner ----
 mkdir "$tmp/stub" "$tmp/nogl"
+# The stub body is deliberately single-quoted: $@ and ${STUB_RC} must expand when the stub runs, not here.
+# shellcheck disable=SC2016
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\nexit "${STUB_RC:-0}"\n' "$tmp" > "$tmp/stub/gitleaks"
 chmod +x "$tmp/stub/gitleaks"
 run_stub() { (cd "$repo" && PATH="$tmp/stub:$PATH" bash "$script" "$@") > "$tmp/out" 2>&1; }
