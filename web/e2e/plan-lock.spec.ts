@@ -34,13 +34,84 @@ function seed(shopping: Record<string, unknown>, prep: Record<string, unknown>):
   }, version: 2 })
 }
 
+// ---- Hosted-CI startup diagnostics (diagnostic attempt 2; not a fix and not an acceptance claim) ----
+// Collected per page for owned, synthetic, ephemeral fixture state only: no headers, request or response bodies, tokens,
+// source dumps or browser/user data. Emitted ONLY when a test fails (or an unexpected /api request happened), as one
+// capped, sanitized JSON line per page behind a fixed label. Collection and emission never throw, so they cannot hide the
+// original failure, and the teardown ledger assertion below is unchanged.
+const DIAG_LABEL = 'PLAN_LOCK_DIAGNOSTIC'
+const DIAG_UNAVAILABLE = 'unavailable'
+const DIAG_MAX_ITEMS = 10, DIAG_MAX_TEXT = 300, DIAG_MAX_BODY = 400, DIAG_SNAPSHOT_MS = 3000
+const blankControls = (text: string): string => Array.from(text, (char) => {
+  const code = char.charCodeAt(0)
+  return code < 32 || (code >= 127 && code < 160) || code === 0x2028 || code === 0x2029 ? ' ' : char
+}).join('')
+const scrub = (value: unknown, max: number): string => blankControls(String(value)
+  .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, '$1')).slice(0, max) // never keep a query or fragment
+const pathOf = (url: string): string => { try { return new URL(url).pathname } catch { return DIAG_UNAVAILABLE } }
+const keep = (list: string[], text: unknown) => { if (list.length < DIAG_MAX_ITEMS) list.push(scrub(text, DIAG_MAX_TEXT)) }
+class PageTrace {
+  pageErrors: string[] = []
+  consoleErrors: string[] = []
+  failedRequests: string[] = []
+  documents: string[] = []
+  recipeGets = 0
+  counts = { pageErrors: 0, consoleErrors: 0, failedRequests: 0 }
+  constructor(readonly page: Page) {
+    page.on('pageerror', (error) => { this.counts.pageErrors++; keep(this.pageErrors, error?.message ?? error) })
+    page.on('console', (message) => { if (message.type() === 'error') { this.counts.consoleErrors++; keep(this.consoleErrors, message.text()) } })
+    page.on('requestfailed', (request) => { this.counts.failedRequests++; keep(this.failedRequests, `${request.method()} ${pathOf(request.url())} ${request.failure()?.errorText ?? 'unknown'}`) })
+    page.on('request', (request) => { if (request.method() === 'GET' && pathOf(request.url()) === '/api/recipes') this.recipeGets++ })
+    page.on('response', (response) => {
+      const request = response.request()
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) keep(this.documents, `${response.status()} ${pathOf(response.url())}`)
+    })
+  }
+  async snapshot(api: Api): Promise<Record<string, unknown>> {
+    let dom: { title: string; rootChildren: number; body: string } | typeof DIAG_UNAVAILABLE = DIAG_UNAVAILABLE
+    if (!this.page.isClosed()) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        dom = await Promise.race([
+          this.page.evaluate(() => ({ title: document.title, rootChildren: document.getElementById('root')?.childElementCount ?? -1, body: (document.body?.innerText ?? '').slice(0, 400) }))
+            .catch((): typeof DIAG_UNAVAILABLE => DIAG_UNAVAILABLE),
+          new Promise<typeof DIAG_UNAVAILABLE>((resolve) => { timer = setTimeout(() => resolve(DIAG_UNAVAILABLE), DIAG_SNAPSHOT_MS) }),
+        ])
+      } catch { dom = DIAG_UNAVAILABLE } finally { if (timer) clearTimeout(timer) }
+    }
+    return {
+      pathname: this.page.isClosed() ? DIAG_UNAVAILABLE : pathOf(this.page.url()),
+      closed: this.page.isClosed(),
+      title: dom === DIAG_UNAVAILABLE ? DIAG_UNAVAILABLE : scrub(dom.title, DIAG_MAX_TEXT),
+      rootChildren: dom === DIAG_UNAVAILABLE ? DIAG_UNAVAILABLE : dom.rootChildren,
+      bodyText: dom === DIAG_UNAVAILABLE ? DIAG_UNAVAILABLE : scrub(dom.body, DIAG_MAX_BODY),
+      documents: this.documents, pageErrors: this.pageErrors, consoleErrors: this.consoleErrors, failedRequests: this.failedRequests,
+      counts: this.counts, recipeGetsSeenByPage: this.recipeGets, recipeGetsHandled: api.recipeGets,
+      apiMode: api.mode, unexpectedCount: api.unexpected.length, unexpected: api.unexpected.slice(0, DIAG_MAX_ITEMS).map((entry) => scrub(entry, DIAG_MAX_TEXT)),
+    }
+  }
+}
+async function emitDiagnostics(traces: Map<Page, PageTrace>, api: Api) {
+  try {
+    let index = 0
+    for (const trace of traces.values()) {
+      let line: string
+      try { line = JSON.stringify({ page: index++, ...(await trace.snapshot(api)) }) } catch { line = JSON.stringify({ page: index++, snapshot: DIAG_UNAVAILABLE }) }
+      console.log(`${DIAG_LABEL} ${line}`)
+    }
+    if (traces.size === 0) console.log(`${DIAG_LABEL} ${JSON.stringify({ pages: 0, recipeGetsHandled: api.recipeGets, unexpectedCount: api.unexpected.length })}`)
+  } catch { /* diagnostics must never hide the original failure */ }
+}
+
 class Api {
   mode: 'ok' | '503' | 'hold' = 'ok'
   held: Route[] = []
   unexpected: string[] = []
+  recipeGets = 0
   async handle(route: Route) {
     const request = route.request(), path = new URL(request.url()).pathname
     if (request.method() === 'GET' && path === '/api/recipes') {
+      this.recipeGets++
       if (this.mode === 'hold') { this.held.push(route); return }
       return this.mode === '503' ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { recipes: RECIPES, nextCursor: null } })
     }
@@ -54,21 +125,29 @@ class Api {
   }
 }
 const test = base.extend<{ api: Api }>({
-  api: [async ({ context }, use) => {
+  api: [async ({ context }, use, testInfo) => {
     const api = new Api()
+    const traces = new Map<Page, PageTrace>()
+    const attach = (page: Page) => { if (!traces.has(page)) traces.set(page, new PageTrace(page)) }
+    context.on('page', attach)
+    for (const existing of context.pages()) attach(existing) // pages that predate the fixture, once each
     await context.route('**/api/**', (route) => api.handle(route))
     await use(api)
+    context.off('page', attach)
+    if (testInfo.status !== testInfo.expectedStatus || api.unexpected.length > 0) await emitDiagnostics(traces, api)
     expect(api.unexpected, 'unexpected /api request (a recipe mutation or an unknown call)').toEqual([])
   }, { auto: true }],
 })
 
 const SHOP = '/e2e-session/shopping'
+const TITLE = 'Synthetic planner lock verification'
 const SAVED = /this browser only\. Existing browser recipes/
 const seedStorage = (context: BrowserContext, raw: string) =>
   context.addInitScript(([key, value]) => { if (localStorage.getItem(key) === null) localStorage.setItem(key, value) }, [KEY, raw])
 const raw = (page: Page) => page.evaluate((key) => localStorage.getItem(key), KEY)
 const box = (page: Page, name: RegExp) => page.getByRole('checkbox', { name })
 const ready = async (page: Page) => {
+  await expect(page).toHaveTitle(TITLE)
   await expect(box(page, /Red lentils/)).toBeVisible()
   await expect(page.locator('.preview-notice')).toContainText(SAVED)
   expect(new URL(page.url()).pathname.startsWith('/e2e-session/')).toBe(true)
@@ -145,6 +224,7 @@ test('cold, delayed recipe load then 503: checks are kept, destructive actions a
   await seedStorage(context, SEED)
   api.mode = 'hold'
   await page.goto(SHOP)
+  await expect(page).toHaveTitle(TITLE)
   await expect(page.getByRole('status').filter({ hasText: 'Loading database recipes' })).toBeVisible()
   await expect(page.getByText(PARTIAL)).toBeVisible()
   await expect(page.getByRole('heading', { name: 'No longer needed' })).toHaveCount(0)
@@ -183,6 +263,7 @@ test('removing a planned night frees only its checks; unrelated checks survive d
     { [SOAK]: done('Soak the lentils', 'Synthetic lentil stew'), [RINSE]: done('Rinse the spinach', 'Synthetic spinach pie') })
   await seedStorage(context, SEED)
   await page.goto('/e2e-session/week')
+  await expect(page).toHaveTitle(TITLE)
   await expect(page.getByText('Synthetic spinach pie').first()).toBeVisible()
   await page.getByRole('button', { name: 'Tuesday', exact: true }).click()
   await page.getByRole('button', { name: 'Make open' }).click()
