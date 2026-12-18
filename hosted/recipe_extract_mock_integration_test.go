@@ -45,7 +45,7 @@ func TestRecipeExtractSharedPostgresBudget(t *testing.T) {
 	if status := post(handler(store)); status != 503 || calls.Load() != 0 {
 		t.Fatalf("missing migration: status %d, calls %d", status, calls.Load())
 	}
-	migration, err := os.ReadFile("migrations/007_recipe_extract_mock.sql")
+	migration, err := os.ReadFile("migrations/009_recipe_extract_mock.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
