@@ -322,3 +322,110 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* One refrigerator: a freezer overview and a lower meal door, as in the
+   original Week design. Navigation is chrome, not a third fridge door. */
+.app-shell--week > .brand-row {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.week-fridge {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.week-fridge > .hero-panel {
+  border-radius: 34px 34px 12px 12px;
+}
+
+.week-fridge > .week-grid {
+  position: relative;
+  border: 2px solid rgba(255, 255, 255, .5);
+  border-radius: 12px 12px 34px 34px;
+  box-shadow: 0 3px 0 rgba(62, 72, 58, .12);
+  padding-right: 76px;
+  min-height: 350px;
+}
+
+.week-fridge .fridge-handle {
+  display: block;
+  pointer-events: none;
+}
+
+.week-fridge .week-lower-handle {
+  height: 280px;
+}
+
+@media (max-width: 900px) {
+  .week-fridge > .hero-panel,
+  .week-fridge > .week-grid {
+    padding-right: 44px;
+  }
+
+  .week-fridge .fridge-handle {
+    right: 12px;
+    width: 12px;
+  }
+}
+
+.week-pin-help {
+  margin: 10px 0 0;
+  color: #485047;
+  font-size: .875rem;
+  line-height: 1.4;
+}
+
+.cook-timer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
+.cook-timer .button {
+  padding: 8px 14px;
+  min-height: 44px;
+}
+
+.cook-timer--done .timer {
+  background: var(--rust) !important;
+}
+
+.cook-timer--done .cook-timer-status {
+  font-weight: 800;
+  color: var(--rust);
+}
+
+.cook-sound {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.cook-alert {
+  position: fixed;
+  z-index: 35;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--cream);
+  padding: 12px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 3px 4px 0 var(--ink);
+}
+
+.cook-alert .button {
+  min-height: 44px;
+  white-space: nowrap;
+}

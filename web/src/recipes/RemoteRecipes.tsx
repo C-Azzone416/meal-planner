@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { recipeClient, type RecipeClient, type RecipeEnvelope } from './api'
+import { familySharingClient, type FamilySharingClient } from './sharingClient'
 import { useAuth } from '../auth/AuthProvider'
 import type { DeepReadonly, NewRecipe } from '../planner/types'
 
@@ -10,6 +11,8 @@ interface RemoteRecipes {
   retry(): void
   create(content: DeepReadonly<NewRecipe>, key: string): Promise<string>
   update(id: string, content: DeepReadonly<NewRecipe>, revision: number): Promise<string>
+  /** Default-off pilot: null unless a sharing client is wired. */
+  sharing: { eligibility(): Promise<boolean>; setShared(id: string, shared: boolean, revision: number): Promise<RecipeEnvelope> } | null
 }
 const Context = createContext<RemoteRecipes | null>(null)
 export function useRemoteRecipes() { return useContext(Context) }
@@ -21,10 +24,12 @@ export function AccountRecipes({ accountId, children }: { accountId: string; chi
   // The client invokes this guard only during asynchronous requests, never during render.
   // eslint-disable-next-line react-hooks/refs
   const client = useMemo(() => recipeClient(() => getAccessToken(accountId), expireSession, fetch, () => active.current), [accountId, getAccessToken, expireSession])
-  return <RemoteRecipesProvider key={accountId} client={client}>{children}</RemoteRecipesProvider>
+  // eslint-disable-next-line react-hooks/refs
+  const sharing = useMemo(() => familySharingClient(() => getAccessToken(accountId), expireSession, fetch, () => active.current), [accountId, getAccessToken, expireSession])
+  return <RemoteRecipesProvider key={accountId} client={client} sharing={sharing}>{children}</RemoteRecipesProvider>
 }
 
-export function RemoteRecipesProvider({ client, children }: { client: RecipeClient; children: ReactNode }) {
+export function RemoteRecipesProvider({ client, sharing, children }: { client: RecipeClient; sharing?: FamilySharingClient; children: ReactNode }) {
   const [records, setRecords] = useState<RecipeEnvelope[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -63,7 +68,11 @@ export function RemoteRecipesProvider({ client, children }: { client: RecipeClie
     records, loading, error, retry: () => setAttempt((n) => n + 1),
     create: async (content, key) => accept(await client.create(content, key)),
     update: async (id, content, revision) => accept(await client.update(id, content, revision)),
-  }), [records, loading, error, client, accept])
+    sharing: sharing ? {
+      eligibility: () => sharing.eligibility(),
+      setShared: async (id, shared, revision) => { const saved = await sharing.setShared(id, shared, revision); accept(saved); return saved },
+    } : null,
+  }), [records, loading, error, client, accept, sharing])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 

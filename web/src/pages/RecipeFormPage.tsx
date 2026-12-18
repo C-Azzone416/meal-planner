@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { FridgePanel, PaperTitle, PreviewNotice } from '../components/FridgePanel'
@@ -8,6 +8,7 @@ import { RecipeAPIError } from '../recipes/api'
 import { usePlanner } from '../planner/store'
 import { AISLES, DAY_NAMES, type DeepReadonly, type Recipe } from '../planner/types'
 import '../styles/recipes.css'
+import { RecipePaste } from './RecipePaste'
 import { RecipeNotFound } from './RecipeDetailPage'
 import { recipePath } from './recipePath'
 import {
@@ -114,10 +115,14 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
   const [initialJson] = useState(() => JSON.stringify(initial))
   const [values, setValues] = useState<RecipeFormValues>(initial)
   const [submitted, setSubmitted] = useState(false)
+  const [pasteDirty, setPasteDirty] = useState(false)
   const bypass = useRef(false)
   const pendingFocus = useRef<string | null>(null)
 
-  const dirty = JSON.stringify(values) !== initialJson
+  const valuesRef = useRef(values)
+  useLayoutEffect(() => { valuesRef.current = values }, [values])
+
+  const dirty = pasteDirty || JSON.stringify(values) !== initialJson
   const errors = useMemo(() => (submitted ? validate(values) : []), [submitted, values])
   const errorFor = useMemo(() => new Map(errors.map((error) => [error.field, error.message])), [errors])
 
@@ -248,11 +253,14 @@ function RecipeForm({ recipe }: { recipe?: DeepReadonly<Recipe> }) {
       </>}
       <form className="rx-form" noValidate onSubmit={onSubmit} aria-label={recipe ? 'Edit recipe' : 'Add recipe'}>
         {remote && <p className="inline-note">{recipe && revision === undefined ? 'This is a browser-only recipe. Saving creates a new database copy for your account and keeps the browser original.' : 'Save writes this recipe to your account’s database. Planning and drafts remain in this browser.'}</p>}
+        {recipe && remote?.records.find((item) => item.id === recipe.id)?.familyShared === true && <p className="inline-note" role="note">Shared with your Family. Saving your edits keeps it shared. Use Stop sharing on the recipe page to make it private.</p>}
         {saveError && <div role="alert"><p>{saveError}</p>{createAttempt && !conflict && <p>Retry sends the same recipe once. Fields are locked until the save is confirmed or you leave this form.</p>}{conflict && recipe && <a href={recipePath(recipe.id)} target="_blank" rel="noreferrer">View latest recipe in a new tab before resolving your edits</a>}</div>}
         {errors.length > 0 && <div role="alert" className="rx-summary">
           <h2>{errors.length === 1 ? '1 problem to fix before saving' : `${errors.length} problems to fix before saving`}</h2>
           <ul>{errors.map((item) => <li key={item.field}><button type="button" className="rx-link-button" onClick={() => document.getElementById(item.field)?.focus()}>{item.message}</button></li>)}</ul>
         </div>}
+
+        {!recipe && <RecipePaste getValues={() => valuesRef.current} setValues={setValues} onDirtyChange={setPasteDirty} disabled={saving || createAttempt !== null || conflict} />}
 
         <fieldset className="rx-section" disabled={saving || createAttempt !== null || conflict}>
           <legend>Basics</legend>

@@ -7,6 +7,7 @@ import { PlannerProvider, usePlanner } from '../planner/store'
 import { createSeedState } from '../planner/seed'
 import { serialize } from '../planner/persist'
 import '../styles/app.css'
+import { CookTimers } from './StepTimer'
 import { CookPage } from './CookPage'
 import { WeekPage } from './WeekPage'
 
@@ -19,10 +20,10 @@ function renderPlanner(path = '/week', extraNavigation?: ReactNode) {
     <MemoryRouter initialEntries={[path]}>
       <PlannerProvider storage={null} random={() => 0.25}>
         {extraNavigation}
-        <Routes>
+        <CookTimers><Routes>
           <Route path="/week" element={<WeekPage />} />
           <Route path="/cook" element={<CookPage />} />
-        </Routes>
+        </Routes></CookTimers>
       </PlannerProvider>
     </MemoryRouter>,
   )
@@ -242,7 +243,7 @@ test('opens Cook for the requested night with scaled ingredients and display tim
   expect(screen.getByRole('heading', { name: 'Cook tonight' })).toBeTruthy()
   expect(screen.getByText('2½ lb')).toBeTruthy()
   expect(screen.getByText('1½ cups')).toBeTruthy()
-  expect(screen.getByText('Timer 9:00')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Step timer 9:00' })).toBeTruthy()
 })
 
 test('rounds scaled cans to the nearest whole amount and displays long timers in hours', () => {
@@ -252,7 +253,7 @@ test('rounds scaled cans to the nearest whole amount and displays long timers in
   fireEvent.click(screen.getByRole('link', { name: 'Cook tonight →', description: 'Wednesday' }))
 
   expect(screen.getByText('2 cans')).toBeTruthy()
-  expect(screen.getByText('Timer 6:00:00')).toBeTruthy()
+  expect(screen.getByRole('group', { name: 'Step timer 6:00:00' })).toBeTruthy()
 })
 
 test('checks and advances Cook steps and preserves separate checklists when switching nights', () => {
@@ -350,7 +351,7 @@ function ResetCookPlanner() {
 test('Cook progress clears immediately when the same browser switches accounts', () => {
   const app = (accountId: string) => (
     <MemoryRouter initialEntries={['/cook?day=1']}>
-      <PlannerProvider accountId={accountId} storage={null}><CookPage /></PlannerProvider>
+      <PlannerProvider accountId={accountId} storage={null}><CookTimers><CookPage /></CookTimers></PlannerProvider>
     </MemoryRouter>
   )
   const view = render(app('account-a'))
@@ -381,4 +382,103 @@ test('reset data clears Cook progress immediately and after route navigation', (
   click('Monday')
   fireEvent.click(screen.getByRole('link', { name: 'Cook tonight →', description: 'Monday' }))
   expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0)
+})
+
+
+function cardMagnet(day: string) {
+  const card = screen.getAllByRole('article').find(element => element.querySelector('.rust-script')?.textContent === day)
+  if (!card) throw new Error(`Missing dinner card for ${day}`)
+  return card.querySelector('.card-magnet .magnet')!
+}
+
+function dayMagnet(day: string) {
+  return night(day).querySelector('.magnet')!
+}
+
+test('pairs each planned dinner magnet with its weekday color without replacing recipe artwork', () => {
+  renderPlanner()
+  for (const day of ['Monday', 'Wednesday', 'Thursday']) {
+    expect(cardMagnet(day).className).toBe(dayMagnet(day).className)
+    expect(cardMagnet(day).textContent).not.toBe(dayMagnet(day).textContent)
+  }
+  expect(cardMagnet('Monday').className).toContain('magnet--rust')
+  expect(cardMagnet('Wednesday').className).toContain('magnet--gold')
+  expect(cardMagnet('Thursday').className).toContain('magnet--purple')
+})
+
+test('weekday colors stay stable after selection and removing an earlier dinner card', () => {
+  renderPlanner()
+  const original = cardMagnet('Thursday').className
+  click('Thursday')
+  expect(cardMagnet('Thursday').className).toBe(original)
+  openNight('Monday')
+  expect(cardMagnet('Thursday').className).toBe(original)
+  expect(cardMagnet('Wednesday').className).toBe(dayMagnet('Wednesday').className)
+  expect(dayMagnet('Monday').className).toContain('magnet--rust')
+  expect(night('Monday').textContent).toContain('open')
+})
+
+test('moved dinners adopt the destination weekday color and keep their artwork', () => {
+  renderPlanner('/week', <MoveThursdayDinner />)
+  const sourceIcon = cardMagnet('Thursday').textContent
+  const targetIcon = cardMagnet('Wednesday').textContent
+  click('Swap Thursday and Wednesday')
+  expect(cardMagnet('Wednesday').textContent).toBe(sourceIcon)
+  expect(cardMagnet('Thursday').textContent).toBe(targetIcon)
+  expect(cardMagnet('Wednesday').className).toBe(dayMagnet('Wednesday').className)
+  expect(cardMagnet('Thursday').className).toBe(dayMagnet('Thursday').className)
+})
+
+
+test('skip and reopening preserve the weekday cue while status stays explicit', () => {
+  renderPlanner()
+  const original = dayMagnet('Wednesday').className
+  click('Wednesday')
+  click('Skip night')
+  expect(dayMagnet('Wednesday').className).toBe(original)
+  expect(night('Wednesday').textContent).toContain('skipped')
+  click('Make open')
+  expect(dayMagnet('Wednesday').className).toBe(original)
+  expect(night('Wednesday').textContent).toContain('open')
+  click('Plan my week')
+  expect(cardMagnet('Wednesday').className).toBe(original)
+})
+
+test('Week uses two connected doors with decorative handles and the notice outside', () => {
+  const { container } = renderPlanner()
+  const fridge = container.querySelector('.week-fridge')!
+  expect(fridge.children).toHaveLength(2)
+  expect(fridge.querySelectorAll('.fridge-handle[aria-hidden="true"]')).toHaveLength(2)
+  expect(fridge.querySelector('.preview-notice')).toBeNull()
+  expect(container.querySelector('.preview-notice')).not.toBeNull()
+})
+
+
+test('explains pin controls without changing their toggle behavior', () => {
+  renderPlanner()
+  const help = screen.getByText(/Pin prevents Surprise me from replacing this dinner/)
+  expect(help.id).toBe('pin-help')
+  const pin = screen.getByRole('button', { name: 'Pin Monday dinner', pressed: false })
+  expect(pin.getAttribute('aria-describedby')).toBe(help.id)
+  fireEvent.click(pin)
+  expect(screen.getByRole('button', { name: 'Pin Monday dinner', pressed: true })).toBeTruthy()
+  fireEvent.click(pin)
+  expect(screen.getByRole('button', { name: 'Pin Monday dinner', pressed: false })).toBeTruthy()
+})
+
+
+test('clicking a selected weekday again collapses its detail and cancels a proposal', () => {
+  renderPlanner()
+  click('Monday')
+  expect(night('Monday').getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByRole('button', { name: 'Pin dinner' })).toBeTruthy()
+  click('Surprise me')
+  expect(screen.getByRole('button', { name: 'Keep it' })).toBeTruthy()
+  click('Monday')
+  expect(night('Monday').getAttribute('aria-pressed')).toBe('false')
+  expect(screen.queryByRole('button', { name: 'Pin dinner' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull()
+  expect(screen.getByText('Pick a night first')).toBeTruthy()
+  click('Wednesday')
+  expect(night('Wednesday').getAttribute('aria-pressed')).toBe('true')
 })

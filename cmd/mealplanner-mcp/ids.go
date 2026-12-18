@@ -14,17 +14,23 @@ import (
 )
 
 var errUnsupportedID = errors.New("unsupported request id: use a valid Unicode string or a canonical integer between -9007199254740991 and 9007199254740991")
+var errQueueFull = errors.New("protocol input queue exceeds the 8 MiB limit")
+
 var errFrameTooLarge = errors.New("protocol frame exceeds the 4 MiB limit")
 var errAmbiguousEnvelope = errors.New("invalid protocol envelope: malformed JSON or duplicate/noncanonical member name")
 var errAmbiguousToolParams = errors.New("invalid tools/call params: malformed JSON or duplicate/noncanonical member name")
 var errDuplicateID = errors.New("request id already used in this session")
 var errIDBudget = errors.New("session request ID budget exhausted (reconnect to start a new session)")
 
-// The pinned SDK decodes IDs via float64 and then int64. Validate BEFORE handing
-// any frame to it: accepting a rounded ID can correlate a response (or a
-// cancellation) with the wrong request. MCP permits string or integer IDs; use
-// strings for integers outside this interoperable range. We also reject numeric
-// spellings the SDK cannot echo verbatim, including -0, 1.0 and 1e0.
+// Request IDs are validated BEFORE any frame reaches the SDK. The portable
+// canonical range is the integers a JSON number can carry without rounding in
+// every common client (|n| <= 2^53-1), or any valid Unicode string; MCP permits
+// either form, so use strings for integers outside this range. This pre-decode
+// gate accepts exactly the spellings the SDK's ID normalization (MakeID, which
+// decodes numbers with UseNumber into an int64 ID under SDK 1.9) echoes back
+// verbatim, so a response or cancellation can never be correlated with a
+// different request. Numeric spellings that normalization would rewrite are
+// rejected, including -0, 1.0 and 1e0, as are integers beyond the range.
 // A rejected frame terminates the session without executing it or later frames.
 // Earlier accepted requests still get the gate's normal shutdown grace period.
 func supportedID(raw json.RawMessage) bool {
@@ -85,6 +91,13 @@ func (g *frameGate) deliver(line []byte) bool {
 	// Without an LF at EOF or shutdown, a buffered CR is frame data.
 	if len(line) > maxTrackedLine {
 		g.rejectInput(errFrameTooLarge)
+		return false
+	}
+	// Fail closed before request registration. The bounded queue deliberately
+	// rejects overload rather than blocking while holding the gate mutex, which
+	// would prevent responses, cancellation and shutdown from making progress.
+	if g.queue.Len()+len(bytes.Trim(line, " \t\r\n"))+1 > maxQueuedBytes {
+		g.rejectInput(errQueueFull)
 		return false
 	}
 	// Each line is one complete JSON value. Reject malformed/concatenated
