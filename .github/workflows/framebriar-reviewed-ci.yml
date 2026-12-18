@@ -108,7 +108,7 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: gofmt and vet
@@ -126,6 +126,7 @@ jobs:
           bash .github/scripts/gate_test.sh
           node --test tools/framebriar-ci/*.test.mjs
           node --test tools/deploy/check-migration-readiness.test.mjs
+          node --test tools/deploy/draft-*.test.mjs
           node --test tools/deploy/readiness-*.test.mjs tools/deploy/migration-readiness.test.mjs
           bash tools/deploy/vercel-evidence_test.sh
           bash tools/deploy/runbook-token_test.sh
@@ -205,9 +206,9 @@ jobs:
           [[ "$(sha256sum target/web/package-lock.json | cut -d' ' -f1)" == "$EXPECTED_LOCK_HASH" ]] || exit 1
           [[ ! -e target/web/node_modules && ! -L target/web/node_modules ]] || exit 1
           mv "$RUNNER_TEMP/framebriar-install/project/node_modules" target/web/node_modules
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false
       - name: Validate credential-free lifecycle requirements
         working-directory: target
