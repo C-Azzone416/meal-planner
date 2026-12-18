@@ -228,7 +228,7 @@ jobs:
       # be the owner, and the framebriar-ci environment policy must still hold. allow_non_tip releases are therefore
       # not buildable by this job (fail closed). The classifier is the same one the ordinary CI uses.
       # The public/private classification is fail-closed scaffolding only: it is not a proven usable public Production
-      # build (the current postinstall needs the private SDK). No public-build flow is implemented here.
+      # build (the current install lifecycle needs the private SDK). No public-build flow is implemented here.
       - name: Verify exact live main, owner and environment policy; select private or public install
         id: source
         env:
