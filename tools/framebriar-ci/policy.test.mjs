@@ -86,7 +86,7 @@ test('private web selection requires pinned evidence and does not replace mandat
  assert.match(web,/vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA/)
  assert.match(web,/node .trusted-evidence\/tools\/framebriar-ci\/bridge.mjs/)
  assert.doesNotMatch(web,/FRAMEBRIAR_PACKAGE_READ_TOKEN|NODE_AUTH_TOKEN|continue-on-error/)
- assert.match(w,/needs: \[affected, web, hosted-go, local-go, contracts, integration, preview\]/)
+ assert.match(w,/needs: \[affected, secrets, hygiene, web, hosted-go, local-go, contracts, integration, preview\]/)
  assert.match(web,/No Production fallback|no Production fallback/)
 })
 
