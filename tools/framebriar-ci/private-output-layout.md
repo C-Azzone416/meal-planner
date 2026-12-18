@@ -8,9 +8,9 @@ The fixed application layout and trusted golden require review when changed.
 
 - Exactly `config.json`, matching the reviewed route golden with no extra
   response-transform, header, daemon or cron behavior.
-- Exactly eleven observed Go function directories: auth-config, auth-proxy,
+- Exactly twelve expected Go function directories: auth-config, auth-proxy,
   auth/authorize, auth/before-create, draft-submissions, feedback/connect, feedback/disconnect,
-  feedback/reports, feedback/status, health and recipes. Every function has only
+  feedback/reports, feedback/status, health, recipe-sharing and recipes. Every function has only
   `.vc-config.json` and executable `bootstrap`. Metadata uses the closed six-key
   x86_64 schema with empty environment; ELF headers must agree.
 - Exactly `static/index.html`, `static/framebriar-build.json`, and one eight-character
@@ -88,3 +88,11 @@ function is added to the closed inventory (27 published files in the synthetic
 layout tests). Missing or extra complete endpoints still fail. This is metadata
 compatibility evidence, not a full application build, live routing, runtime
 authorization, or a private-output release gate. See the fixture README for limits.
+
+## Family sharing function (recipe-sharing)
+
+`api/recipe-sharing/index` is added to the closed inventory (29 published files in the
+synthetic layout tests). Route config and the Go metadata schema are unchanged. The
+`vercel-65.9.0-full-routes-node26` fixture above was NOT regenerated: it still records the
+earlier eleven-function CLI build, and no new real-build evidence is claimed for this
+function. A real Preview build must still confirm the twelfth function is emitted.
