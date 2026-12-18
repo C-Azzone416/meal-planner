@@ -149,11 +149,11 @@ Implementation must preserve the behavior above even if the eventual workflow us
 
 ## Delivery phases
 
-### Local draft slice (staging, ahead of the numbered phases)
+### Local draft tools (deferred from the web release)
 
-A local-only recipe-draft workflow (Go core, private JSON file store, stdio MCP adapter, minimal CLI) is being built before Phase 2 platform verification so the agent-host path can be exercised without hosted dependencies. It is a staging workflow: the hosted Postgres direction and the phases below are unchanged, and it reuses the existing build, CI, and release plumbing. The contract and decisions are in the [local draft contract](local-draft-contract.md).
+The November web release retains the local command scaffolds. The separate #23 restore candidate brings back the executable and file-store surface of epic #19 for independent review and renewed #25 host acceptance. [Local draft workflow](local-workflow.md)
 
-Non-goals: planning features, hosted draft save, Neon schema or Auth, hosted MCP, source-note import or automatic source fetching, any LLM call by the application, a reviewed or approved state, and new provider credentials. The local slice does not satisfy any numbered phase's exit gate.
+The transport-independent draft core, tests and synthetic fixtures remain because hosted manual recipes reuse the strict JSON-string validator. The [local draft contract](local-draft-contract.md) specifies the shared core and local tools. The local slice does not satisfy any numbered phase's exit gate and does not imply hosted draft save, source import, authentication activation, database setup or new provider credentials.
 
 ### Phase 0: planning and provider organization
 

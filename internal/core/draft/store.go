@@ -17,9 +17,9 @@ type ListResult struct {
 	Skipped []SkippedEntry
 }
 
-// Store is the persistence boundary. The Service depends only on this interface; the file store
-// (internal/localstore) and the in-memory store (internal/core/draft/memstore) implement it, and
-// internal/core/draft/storetest checks an implementation against the contract. Every error a Store
+// Store is the persistence boundary. The Service depends only on this interface; the in-memory
+// store (internal/core/draft/memstore) implements it. A local file store is deferred from the
+// web release. internal/core/draft/storetest checks implementations against the contract. Every error a Store
 // returns is (or wraps) a *Error.
 type Store interface {
 	// Create stores d as a new draft. d is fully formed (ID, revision 1, timestamps) and
@@ -37,7 +37,8 @@ type Store interface {
 	// revision equals expectedRevision. The check and the replacement are one atomic step
 	// with respect to every other Store user of the same data root, including other
 	// processes. Errors: conflict/revision_mismatch (with CurrentRevision; nothing written),
-	// not_found, corrupt/* and unsupported_schema (the damaged file is NOT replaced), io/*.
+	// not_found, corrupt/* and unsupported_schema (the damaged file is NOT replaced), io/*,
+	// limit_exceeded/revision_limit when expectedRevision is already MaxRevision (nothing written).
 	// The store also requires next.ID == id, next.Revision == expectedRevision+1 and
 	// next.CreatedAt equal to the stored value; a violation is internal/internal and writes
 	// nothing. On any error the previous valid file is intact.

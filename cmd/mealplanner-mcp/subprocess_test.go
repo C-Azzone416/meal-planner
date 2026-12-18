@@ -52,16 +52,18 @@ func TestMain(m *testing.M) {
 // proc is a running server driven over raw newline-delimited JSON-RPC, so the test sees exactly
 // what is on stdout.
 type proc struct {
-	t      *testing.T
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stderr *bytes.Buffer
-	mu     sync.Mutex
-	frames []map[string]any // every stdout line, decoded
-	bad    []string         // stdout lines that are not JSON-RPC frames
-	wake   chan struct{}
-	nextID int
-	modern string // protocol version >= 2026-07-28: stateless requests carry a _meta triple
+	t       *testing.T
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	stderr  *bytes.Buffer
+	mu      sync.Mutex
+	frames  []map[string]any // every stdout line, decoded
+	bad     []string         // stdout lines that are not JSON-RPC frames
+	wake    chan struct{}
+	done    chan struct{}
+	waitErr error
+	nextID  int
+	modern  string // protocol version >= 2026-07-28: stateless requests carry a _meta triple
 }
 
 func start(t *testing.T, dataDir string) *proc { return startBin(t, binPath, dataDir) }
@@ -71,7 +73,7 @@ func startBin(t *testing.T, bin, dataDir string, env ...string) *proc {
 	t.Helper()
 	cmd := exec.Command(bin, "--data-dir", dataDir)
 	cmd.Env = append(os.Environ(), env...)
-	p := &proc{t: t, cmd: cmd, stderr: &bytes.Buffer{}, wake: make(chan struct{}, 1024)}
+	p := &proc{t: t, cmd: cmd, stderr: &bytes.Buffer{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	cmd.Stderr = p.stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -86,6 +88,7 @@ func startBin(t *testing.T, bin, dataDir string, env ...string) *proc {
 		t.Fatal(err)
 	}
 	go func() {
+		defer close(p.done)
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 1<<20), 1<<24)
 		for sc.Scan() {
@@ -98,10 +101,22 @@ func startBin(t *testing.T, bin, dataDir string, env ...string) *proc {
 				p.frames = append(p.frames, f)
 			}
 			p.mu.Unlock()
-			p.wake <- struct{}{}
+			select {
+			case p.wake <- struct{}{}:
+			default:
+			}
 		}
+		if err := sc.Err(); err != nil {
+			p.mu.Lock()
+			p.bad = append(p.bad, err.Error())
+			p.mu.Unlock()
+		}
+		// Wait closes StdoutPipe. Drain it first so the final frame cannot
+		// disappear from assertions under load.
+		_ = out.Close()
+		p.waitErr = cmd.Wait()
 	}()
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-p.done })
 	return p
 }
 
@@ -154,7 +169,7 @@ func (p *proc) await(match func(map[string]any) bool) map[string]any {
 		select {
 		case <-p.wake:
 		case <-deadline:
-			p.t.Fatalf("timed out waiting for a frame; stderr:\n%s", p.stderr.String())
+			p.t.Fatal("timed out waiting for a frame")
 		}
 	}
 }
@@ -217,21 +232,7 @@ func (p *proc) tool(name string, args any) (bool, map[string]any) {
 func (p *proc) shutdown() int {
 	p.t.Helper()
 	_ = p.stdin.Close()
-	done := make(chan error, 1)
-	go func() { done <- p.cmd.Wait() }()
-	select {
-	case err := <-done:
-		if err == nil {
-			return 0
-		}
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		p.t.Fatal(err)
-	case <-time.After(10 * time.Second):
-		p.t.Fatal("server did not exit after stdin EOF")
-	}
-	return -1
+	return p.waitExit(10 * time.Second)
 }
 
 func (p *proc) assertStdoutClean() {
@@ -339,9 +340,8 @@ func TestSubprocessEndToEnd(t *testing.T) {
 	q.assertStdoutClean()
 }
 
-// With the pinned SDK (v1.8.0) a line that is not valid JSON ends the session: Run returns the
-// decode error, the server exits 1 and writes nothing malformed to stdout. This pins that behavior
-// and that no handler ran and nothing was stored.
+// The input gate rejects malformed JSON before the SDK can execute it. The server exits 1
+// and writes nothing malformed to stdout. Previously committed work remains intact.
 func TestSubprocessMalformedFrameEndsSessionWithoutMutation(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	p := start(t, dir)
@@ -482,10 +482,9 @@ func (p *proc) frameLine(id int, method string, params any) string {
 // waitExit waits for the process to exit by itself and returns its exit code.
 func (p *proc) waitExit(d time.Duration) int {
 	p.t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- p.cmd.Wait() }()
 	select {
-	case err := <-done:
+	case <-p.done:
+		err := p.waitErr
 		if err == nil {
 			return 0
 		}
@@ -494,7 +493,7 @@ func (p *proc) waitExit(d time.Duration) int {
 		}
 		p.t.Fatal(err)
 	case <-time.After(d):
-		p.t.Fatalf("process did not exit within %v; stderr:\n%s", d, p.stderr.String())
+		p.t.Fatalf("process did not exit within %v", d)
 	}
 	return -1
 }
@@ -586,7 +585,7 @@ func TestSubprocessInvalidIDDoesNotDelayEOF(t *testing.T) {
 	if time.Since(started) > 3*time.Second {
 		t.Fatalf("exit took %v", time.Since(started))
 	}
-	if code != 0 {
+	if code != 1 || !strings.Contains(p.stderr.String(), "unsupported request id") {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, p.stderr.String())
 	}
 	p.assertStdoutClean()

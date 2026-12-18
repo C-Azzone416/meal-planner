@@ -9,6 +9,9 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
+	"time"
+	"unicode/utf8"
 
 	"github.com/C-Azzone416/meal-planner/internal/core/draft"
 )
@@ -52,8 +55,21 @@ func normalize(d draft.Draft) draft.Draft {
 // readDraftFile reads and fully checks one stored draft. It never modifies anything. A missing file
 // is not_found; a symlink or non-regular file, an oversize file, bad JSON, an unknown schema, or a
 // failed envelope check is corrupt or unsupported_schema.
-func readDraftFile(path, id string) (draft.Draft, error) {
-	fi, err := os.Lstat(path)
+var errEntryChanged = errors.New("entry changed while opening")
+
+func readDraftFile(dir *os.Root, path, id string) (draft.Draft, error) {
+	// Atomic replacement by another legitimate writer can race the metadata check.
+	// Retry without reading the new handle until its identity has been verified.
+	for i := 0; i < 3; i++ {
+		d, err := readDraftFileOnce(dir, path, id)
+		if !errors.Is(err, errEntryChanged) {
+			return d, err
+		}
+	}
+	return draft.Draft{}, ioError(draft.CodeIOError, "the draft entry kept changing while opening", nil)
+}
+func readDraftFileOnce(dir *os.Root, path, id string) (draft.Draft, error) {
+	fi, err := dir.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return draft.Draft{}, notFound()
@@ -66,17 +82,24 @@ func readDraftFile(path, id string) (draft.Draft, error) {
 	if fi.Size() > draft.MaxStoredFileBytes {
 		return draft.Draft{}, corrupt(draft.CodeFileTooLarge, "the draft file is larger than the allowed size", nil)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|openNoFollow, 0)
+	f, err := dir.OpenFile(path, os.O_RDONLY|openNoFollow|openNonblock, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return draft.Draft{}, notFound()
 		}
-		if fi2, lerr := os.Lstat(path); lerr == nil && !fi2.Mode().IsRegular() {
+		if fi2, lerr := dir.Lstat(path); lerr == nil && !fi2.Mode().IsRegular() {
 			return draft.Draft{}, corrupt(draft.CodeNotRegularFile, "the draft entry is not a regular file", nil)
 		}
 		return draft.Draft{}, ioError(draft.CodeIOError, "cannot read the draft file", err)
 	}
 	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !actual.Mode().IsRegular() {
+		return draft.Draft{}, corrupt(draft.CodeNotRegularFile, "the draft entry changed while opening", err)
+	}
+	if !os.SameFile(fi, actual) {
+		return draft.Draft{}, errEntryChanged
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, draft.MaxStoredFileBytes+1))
 	if err != nil {
 		return draft.Draft{}, ioError(draft.CodeIOError, "cannot read the draft file", err)
@@ -90,19 +113,26 @@ func readDraftFile(path, id string) (draft.Draft, error) {
 // decode reads schema_version first and only then decodes the rest strictly, so a file written by
 // a newer schema is reported as unsupported rather than corrupt.
 func decode(raw []byte, id string) (draft.Draft, error) {
-	var head struct {
-		SchemaVersion json.RawMessage `json:"schema_version"`
+	if !utf8.Valid(raw) || !json.Valid(raw) {
+		return draft.Draft{}, corrupt(draft.CodeInvalidJSON, "the draft file is not valid JSON", nil)
 	}
-	if err := json.Unmarshal(raw, &head); err != nil {
-		return draft.Draft{}, corrupt(draft.CodeInvalidJSON, "the draft file is not valid JSON", err)
+	version, ok := draft.StoredSchemaVersion(raw)
+	if !ok {
+		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file has an invalid schema header", nil)
 	}
-	var ver int
-	if len(head.SchemaVersion) == 0 || json.Unmarshal(head.SchemaVersion, &ver) != nil {
-		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file has no integer schema_version", nil)
+	ver, err := strconv.Atoi(string(version))
+	if err != nil {
+		// The header already verified the integer spelling. Only a version
+		// outside the representable range can fail here.
+		return draft.Draft{}, newError(draft.CategoryUnsupportedSchema, draft.CodeSchemaUnsupported,
+			"the draft was written by an unsupported schema version", nil)
 	}
 	if !slices.Contains(draft.SupportedSchemaVersions, ver) {
 		return draft.Draft{}, newError(draft.CategoryUnsupportedSchema, draft.CodeSchemaUnsupported,
 			fmt.Sprintf("draft was written by schema version %d; this build reads %v", ver, draft.SupportedSchemaVersions), nil)
+	}
+	if !draft.ValidStoredDraftShape(raw) {
+		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file does not match the schema", nil)
 	}
 	var d draft.Draft
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -113,8 +143,36 @@ func decode(raw []byte, id string) (draft.Draft, error) {
 	if d.ID != id {
 		return draft.Draft{}, corrupt(draft.CodeIDMismatch, "the draft id does not match its file name", nil)
 	}
-	if d.Status != draft.StatusDraft || d.Revision < 1 {
-		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file has an invalid status or revision", nil)
+	if d.Status != draft.StatusDraft {
+		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file has an invalid status", nil)
+	}
+	if futureEnvelope(d, time.Now()) {
+		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "timestamp is ahead of this machine’s clock", nil)
+	}
+	if !validStoredEnvelope(raw, d) {
+		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file has an invalid revision or timestamp", nil)
+	}
+	if !draft.Validate(d.Content).StructurallyValid {
+		return draft.Draft{}, corrupt(draft.CodeInvalidContent, "the draft file has invalid content", nil)
 	}
 	return normalize(d), nil
+}
+
+// validStoredEnvelope checks the revision and timestamp fields of a decoded stored draft, including
+// the exact spelling of both timestamps in the raw file.
+func validStoredEnvelope(raw []byte, d draft.Draft) bool {
+	var env struct {
+		CreatedAt json.RawMessage `json:"created_at"`
+		UpdatedAt json.RawMessage `json:"updated_at"`
+	}
+	if json.Unmarshal(raw, &env) != nil {
+		return false
+	}
+	if _, ok := parseStoredTime(env.CreatedAt); !ok {
+		return false
+	}
+	if _, ok := parseStoredTime(env.UpdatedAt); !ok {
+		return false
+	}
+	return validEnvelope(d, time.Now())
 }

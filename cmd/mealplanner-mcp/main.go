@@ -2,13 +2,15 @@
 // (docs/local-draft-contract.md, section 13). Stdout carries protocol frames only; diagnostics go
 // to stderr and never include recipe content or filesystem paths.
 //
-// Usage: mealplanner-mcp [--data-dir <absolute path>]   |   mealplanner-mcp --version
+// Usage: mealplanner-mcp [--data-dir <absolute path>] [--onenote-mock]   |   mealplanner-mcp --version
 //
 // Shutdown: on stdin EOF, SIGINT or SIGTERM the server stops reading, but first answers every
 // request it has already read (see frameGate): the SDK is not told about the EOF until each such
 // request has a response on stdout, or until shutdownGrace (5 s) has passed. It exits 0 when
-// everything was answered and 1 if the grace period ran out. A line that is not valid JSON ends the
-// session (SDK behavior): the server exits 1 and nothing it had not yet read is processed.
+// everything was answered and 1 if the grace period ran out. Malformed or ambiguous frames,
+// unsupported or reused request IDs and frames over 4 MiB are rejected before SDK dispatch.
+// Earlier accepted requests drain within the grace period, then the process exits 1 with a
+// fixed diagnostic (see ids.go); the rejected frame and later frames are not executed.
 // Data-directory resolution or store errors exit 2 before any protocol traffic. --help prints usage
 // to stdout and exits 0.
 package main
@@ -31,6 +33,7 @@ import (
 	"github.com/C-Azzone416/meal-planner/internal/core/version"
 	"github.com/C-Azzone416/meal-planner/internal/localstore"
 	"github.com/C-Azzone416/meal-planner/internal/mcpadapter"
+	"github.com/C-Azzone416/meal-planner/internal/onenote/mockread"
 )
 
 // shutdownGrace bounds how long requests already read may take to be answered after EOF or a
@@ -54,12 +57,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 
 	fs := flag.NewFlagSet("mealplanner-mcp", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	const usage = "usage: mealplanner-mcp [--data-dir <absolute path>] | --version | --help"
+	const usage = "usage: mealplanner-mcp [--data-dir <absolute path>] [--onenote-mock] | --version | --help"
 	dataDir := fs.String("data-dir", "", "absolute path of the draft data directory")
+	oneNoteMock := fs.Bool("onenote-mock", false, "opt in to the SYNTHETIC in-process OneNote mock tools (no network, no real OneNote)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, usage)
 			fmt.Fprintln(stdout, "  --data-dir <absolute path>  draft data directory (default: the user config directory; env MEALPLANNER_DATA_DIR)")
+			fmt.Fprintln(stdout, "  --onenote-mock  opt in to onenote_mock_status and onenote_mock_read_page: SYNTHETIC in-process fixtures only, no network (default: off)")
 			fmt.Fprintln(stdout, "  --version                   print the version and exit")
 			return 0
 		}
@@ -89,9 +94,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if wrapStore != nil {
 		st = wrapStore(st)
 	}
-	srv := mcpadapter.New(draft.NewService(st),
+	opts := []mcpadapter.Option{
 		mcpadapter.WithDataDirSource(string(source)),
-		mcpadapter.WithLogger(logger))
+		mcpadapter.WithLogger(logger),
+	}
+	if *oneNoteMock {
+		// The synthetic mock is a fixed in-process backend: no variable, flag, environment or config selects another.
+		opts = append(opts, mcpadapter.WithOneNoteMock(mockread.NewSynthetic()))
+	}
+	srv := mcpadapter.New(draft.NewService(st), opts...)
 
 	gate := newFrameGate(shutdownGrace)
 	gate.start(stdin)
@@ -113,7 +124,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	select {
 	case runErr := <-runDone:
 		code := 0
-		if runErr != nil && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, io.EOF) {
+		if reportInputError(gate, logger) {
+			code = 1
+		} else if runErr != nil && !errors.Is(runErr, context.Canceled) && !errors.Is(runErr, io.EOF) {
 			logger.Error("server stopped", "error_type", fmt.Sprintf("%T", runErr))
 			code = 1
 		}
@@ -122,11 +135,26 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			code = 1
 		}
 		return code
-	case <-gate.ExpiredC():
-		// A stuck call would keep Run from returning; the grace period is the bound.
-		logger.Error("shutdown grace period elapsed with requests unanswered")
+	case <-gate.DeadlineC():
+		reportInputError(gate, logger)
+		// A cancelled call may no longer owe a response but still keep Run
+		// waiting. Bound session completion independently of pending IDs.
+		logger.Error("shutdown grace period elapsed before session completed")
 		return 1
 	}
+}
+
+func reportInputError(gate *frameGate, logger *slog.Logger) bool {
+	err := gate.InputError()
+	switch err {
+	case nil:
+		return false
+	case errQueueFull, errUnsupportedID, errFrameTooLarge, errAmbiguousEnvelope, errAmbiguousToolParams, errDuplicateID, errIDBudget:
+		logger.Error(err.Error()) // fixed text, independent of the frame
+	default:
+		logger.Error("could not read protocol input")
+	}
+	return true
 }
 
 // messageOf returns the safe message of a draft error, which never contains a path or a value.

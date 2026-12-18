@@ -1,8 +1,8 @@
 # Meal Planner
 
-Meal Planner is a planned web application for reducing the effort required to cook varied dinners at home. This repository contains planning documentation and a verification skeleton; there is no product functionality yet.
+Meal Planner is a planned web application for reducing the effort required to cook varied dinners at home. The repository now includes a navigable, responsive UI preview and a fail-closed authentication boundary. The UI starts with clearly labeled sample data. Manual recipe storage now has an authenticated Neon-backed API and app integration, pending the reviewed migration and runtime setup. Week planning and preview data remain browser-local, separately for each authenticated account.
 
-> **Skeleton status:** The repository has CI workflows, a hosted `GET /api/health` function with a minimal OpenAPI contract test, a web client scaffold, a `mealplanner` CLI (`version`, plus read-only `draft validate/list/show`), and a stdio `mealplanner-mcp` server for local recipe drafts. There is no recipe planning, hosted draft save, database schema, migration, or live product deployment.
+> **Preview status.** The November web release includes CI workflows, hosted health and authentication functions, a React UI preview and local command scaffolds. This source tree also contains the local draft restore candidate. The UI uses invitation-only email-and-password authentication when its provider is configured. Existing invited accounts set or recover a password with a short-lived email code. Hosted manual recipes have a reviewed migration path. The app fails closed for hosted saves until the database and runtime configuration are prepared. Week planning uses browser-local storage.
 
 ## Product direction
 
@@ -20,34 +20,34 @@ The application will keep user data private even though the source repository is
 
 ## Planning documents
 
+- [November UI release scope](docs/releases/ui-auth-disabled-2026-11.md) — complete included surfaces, dependencies, judge regressions and code-only deployment gates.
+
 - [Product plan](docs/product-plan.md) — settled product decisions, proposed launch scope, unresolved rules, and deferred ideas.
 - [Architecture plan](docs/architecture.md) — system boundaries, conceptual API shape, security posture, and verification checkpoints.
 - [Setup and delivery plan](docs/setup-and-delivery-plan.md) — provider setup, implementation phases, and release gates.
 - [CI/CD configuration plan](docs/ci-cd-plan.md) — branch protections, affected-component CI, deployment and release sequencing, configuration inventory, and verification steps.
 - [Repository layout](docs/repo-layout.md) — component map and check commands for the current skeleton.
-- [Development workflow](docs/development-workflow.md) — targeted local checks, the shared heavy-work lock, and exact-head merge evidence.
-- [Local draft contract](docs/local-draft-contract.md) — the versioned contract for the local recipe-draft slice described below.
-- [Local draft workflow](docs/local-workflow.md) — host setup, privacy boundary, and the verification record for Codex CLI and Claude Code.
+- [Local draft contract](docs/local-draft-contract.md) — specification for the shared core and local draft tools.
+- [Local draft workflow](docs/local-workflow.md) — candidate builds, synthetic workflow and historical host evidence.
+- [Hosted manual recipes](docs/runbooks/recipes.md) — API, migration, least-privilege runtime configuration and Preview verification gates.
+- [Authentication runbook](docs/runbooks/authentication.md) — environment-specific allowlisting, provider wiring, and verification gates.
 
-## Local draft slice
+## Local draft restore candidate
 
-The first feature work is a local staging workflow: an agent host (Codex CLI or Claude Code) creates, revises, and validates structured recipe drafts through a small stdio MCP server, and a minimal CLI inspects them. Drafts are stored as private JSON files on the local machine. This is a staging step before the hosted API and database are connected; the long-term hosted Postgres direction is unchanged. Every saved object stays a draft, and validation is structural only.
+The #23 candidate restores the local CLI, file store and stdio MCP tools from the retained #19 source. It rejects ambiguous tool parameters and reused request IDs before SDK dispatch. PR #56's November web release shipped only the version and stdin-draining scaffolds.
 
-The slice does not include weekly planning, serving scaling, shopping or prep lists, a cooking UI, delete or publish operations, hosted save, source-note import or automatic fetching of source links, or any LLM call by the application. Progress is tracked in the GitHub issues linked from epic #19; the [local draft contract](docs/local-draft-contract.md) is the source of truth.
-
-Setup for Codex CLI and Claude Code, the privacy boundary, and the verification record are in [Local draft workflow](docs/local-workflow.md). Verification status: Claude Code passed; Codex CLI is only partially verified (the destructive `draft_update` call needs approval that the headless run did not grant), so dual-host verification is still open. The server runs locally, but anything used in an agent conversation may be sent by the host to its model provider; the workflow is not offline.
+Independent review and renewed #25 acceptance in Codex CLI and Claude Code are pending. Caroline's hands-on Preview gate applies before Production shipment. A release requires approval from Caroline or Bagel and starts from reviewed `develop`, followed by a reviewed, CI-passing PR to `main`. The hosted draft bridge remains paused under #55. [Local draft workflow](docs/local-workflow.md)
 
 ## Current boundaries
 
-The skeleton exists to prove build, CI, and release plumbing. Product features are not implemented. In particular, the repository does not yet include:
+The current UI supports hosted manual recipe add/edit after database setup, plus separately labeled browser-local recipes and meal planning with shopping, prep and cooking views. Browser clearing or device loss can lose that data; it does not sync between browsers. Failed saves show an unsaved warning and a retry action. Legacy browser data without an account owner is preserved separately and is not automatically imported into an authenticated account. In particular, the repository does not yet include:
 
-- recipe, planning, or feedback code in the web client or hosted API;
-- database tables, SQL, migrations, or seed data;
-- an application OpenAPI contract or generated clients (only the health-check contract exists);
-- draft create, update, or delete commands in the CLI, or any hosted draft save; or
+- hosted planning, feedback or MCP draft operations;
+- automatic migration execution or real-user seed data;
+- generated application clients;
 - importing or modifying source recipes.
 
-Provider project creation is an organizational setup step. Hosted deployment of the skeleton is governed by the [CI/CD plan](docs/ci-cd-plan.md); no product data is stored there.
+Provider project creation is an organizational setup step. Hosted deployment of the skeleton is governed by the [CI/CD plan](docs/ci-cd-plan.md); manual recipe persistence is gated by the separate database runbook.
 
 ## Public repository policy
 
@@ -56,3 +56,7 @@ Only generic product and engineering plans belong in this public repository. Do 
 ## Status
 
 Planning baseline: **ready for review**. Any item labeled **Proposed** or **Unresolved** requires a decision or validation before it can become an implementation requirement.
+
+## Framebriar integration candidate
+
+The feedback UI, authenticated proxy and isolated enrollment store are present in this candidate. Feedback remains disabled. Private Preview deployment, target-specific migration readiness and runtime setup require independent review and approval. No live receipt has been verified. See [feedback runbook](docs/runbooks/framebriar.md) and the [current secure CI boundary](docs/runbooks/framebriar-ci-wiring.md).

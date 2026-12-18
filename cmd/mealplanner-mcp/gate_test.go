@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -51,7 +52,6 @@ func TestGateIgnoresNotificationsBatchesAndGarbage(t *testing.T) {
 	g.start(strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`[{"jsonrpc":"2.0","id":1,"method":"x"}]` + "\n" +
 		"not json\n" +
-		`{"jsonrpc":"2.0","id":null,"method":"x"}` + "\n" +
 		`{"jsonrpc":"2.0","id":7,"result":{}}` + "\n"))
 	select {
 	case <-readAllAsync(g):
@@ -118,8 +118,8 @@ func TestGateTracksAnUnterminatedFinalFrame(t *testing.T) {
 	<-done
 }
 
-func TestGateCanonicalizesNumericIDs(t *testing.T) {
-	for _, c := range []struct{ req, resp string }{{"2.0", "2"}, {"1e0", "1"}, {"3", "3.0"}, {`"7"`, `"7"`}} {
+func TestGateMatchesSupportedNumericIDs(t *testing.T) {
+	for _, c := range []struct{ req, resp string }{{"2", "2"}, {"-1", "-1"}, {"0", "0"}, {`"7"`, `"7"`}} {
 		g := newFrameGate(5 * time.Second)
 		g.start(strings.NewReader(`{"jsonrpc":"2.0","id":` + c.req + `,"method":"x"}` + "\n"))
 		done := readAllAsync(g)
@@ -147,37 +147,39 @@ func TestGateCanonicalizesNumericIDs(t *testing.T) {
 	}
 }
 
-func TestGateDuplicateClientIDsNeedEveryResponse(t *testing.T) {
-	g := newFrameGate(5 * time.Second)
-	g.start(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"x"}` + "\n" + `{"jsonrpc":"2.0","id":1,"method":"y"}` + "\n"))
-	done := readAllAsync(g)
+func TestGateDuplicateIDDoesNotAddResponseObligation(t *testing.T) {
+	g := newFrameGate(time.Second)
+	const first = `{"jsonrpc":"2.0","id":1,"method":"x"}` + "\n"
+	g.start(strings.NewReader(first + `{"jsonrpc":"2.0","id":1,"method":"y"}` + "\n"))
 	w := g.wrapWriter(io.Discard)
-	waitPending(t, g, 2)
+	waitPending(t, g, 1)
 	io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n")
-	select {
-	case <-done:
-		t.Fatal("released after one of two responses")
-	case <-time.After(150 * time.Millisecond):
-	}
-	io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n")
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("not released after both responses")
+	got, err := io.ReadAll(g)
+	if string(got) != first || !errors.Is(err, errDuplicateID) || g.Expired() {
+		t.Fatalf("got %q, err=%v, expired=%v", got, err, g.Expired())
 	}
 }
 
-func TestGateOnlyAwaitsStringOrIntegerIDs(t *testing.T) {
-	for _, id := range []string{"1.5", "true", "[1]", `{"a":1}`, "null"} {
+func TestGateUnknownCancellationDoesNotReachSDK(t *testing.T) {
+	g := newFrameGate(time.Second)
+	const cancel = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}` + "\n"
+	const first = `{"jsonrpc":"2.0","id":1,"method":"x"}` + "\n"
+	g.start(strings.NewReader(cancel + first))
+	waitPending(t, g, 1)
+	io.WriteString(g.wrapWriter(io.Discard), `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n")
+	got, err := io.ReadAll(g)
+	if err != nil || string(got) != first || g.Expired() {
+		t.Fatalf("got %q, err=%v, expired=%v", got, err, g.Expired())
+	}
+}
+
+func TestGateRejectsUnsupportedIDsWithoutAwaiting(t *testing.T) {
+	for _, id := range []string{"1.5", "true", "[1]", `{"a":1}`, "null", "-0", "2.0", "1e0", "9007199254740993"} {
 		g := newFrameGate(5 * time.Second)
 		g.start(strings.NewReader(`{"jsonrpc":"2.0","id":` + id + `,"method":"x"}` + "\n"))
-		select {
-		case <-readAllAsync(g):
-		case <-time.After(2 * time.Second):
-			t.Fatalf("id %s: the gate waited for an invalid id", id)
-		}
-		if g.Expired() {
-			t.Fatalf("id %s: Expired", id)
+		b, err := io.ReadAll(g)
+		if !errors.Is(err, errUnsupportedID) || len(b) != 0 || g.Expired() {
+			t.Fatalf("id=%s bytes=%q err=%v expired=%v", id, b, err, g.Expired())
 		}
 	}
 }
@@ -188,10 +190,7 @@ func waitPending(t *testing.T, g *frameGate, n int) {
 	t.Helper()
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		g.mu.Lock()
-		total := 0
-		for _, c := range g.pending {
-			total += c
-		}
+		total := len(g.pending)
 		g.mu.Unlock()
 		if total == n {
 			return
@@ -294,8 +293,8 @@ func TestGateUnterminatedFinalFrameIsRegisteredBeforeDelivery(t *testing.T) {
 	}
 }
 
-func TestGateDeliversBytesUnmodified(t *testing.T) {
-	in := `{"jsonrpc":"2.0","id":1,"method":"x"}` + "\r\n" + `{"jsonrpc":"2.0","method":"n"}` + "\n" + `tail without newline`
+func TestGatePreservesObjectBytesAndNormalizesDelimiters(t *testing.T) {
+	in := `{"jsonrpc":"2.0","id":1,"method":"x"}` + "\r\n" + `{"jsonrpc":"2.0","method":"n"}` + "\n" + `{"jsonrpc":"2.0","method":"tail"}`
 	g := newFrameGate(100 * time.Millisecond)
 	g.start(strings.NewReader(in))
 	go func() {
@@ -303,25 +302,19 @@ func TestGateDeliversBytesUnmodified(t *testing.T) {
 		io.WriteString(g.wrapWriter(io.Discard), `{"jsonrpc":"2.0","id":1,"result":{}}`+"\n")
 	}()
 	b, _ := io.ReadAll(g)
-	if string(b) != in {
-		t.Fatalf("got %q", b)
+	want := strings.ReplaceAll(in, "\r\n", "\n") + "\n"
+	if string(b) != want {
+		t.Fatalf("got %q want %q", b, want)
 	}
 }
 
-func TestGateLongLinesPassThroughUntracked(t *testing.T) {
+func TestGateLongLinesAreRejectedBeforeDelivery(t *testing.T) {
 	long := `{"jsonrpc":"2.0","id":1,"method":"x","pad":"` + strings.Repeat("a", maxTrackedLine) + `"}` + "\n"
-	g := newFrameGate(5 * time.Second)
+	g := newFrameGate(time.Second)
 	g.start(strings.NewReader(long + `{"jsonrpc":"2.0","id":2,"method":"y"}` + "\n"))
-	waitPending(t, g, 1)
-	io.WriteString(g.wrapWriter(io.Discard), `{"jsonrpc":"2.0","id":2,"result":{}}`+"\n")
-	done := readAllAsync(g)
-	select {
-	case b := <-done:
-		if !strings.HasPrefix(b, long) || g.Expired() {
-			t.Fatalf("len=%d expired=%v", len(b), g.Expired())
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the gate waited on an untracked line (or on a tracked one after it)")
+	b, err := io.ReadAll(g)
+	if !errors.Is(err, errFrameTooLarge) || len(b) != 0 || g.Expired() {
+		t.Fatalf("bytes=%d err=%v expired=%v", len(b), err, g.Expired())
 	}
 }
 
