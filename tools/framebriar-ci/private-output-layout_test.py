@@ -34,13 +34,14 @@ class Tests(unittest.TestCase):
         while parent!=self.root:parent.chmod(0o755);parent=parent.parent
         p.write_bytes(data);p.chmod(mode)
     def run_check(self):return l.inspect_layout(self.root,GOLDEN,EXPECTED)
-    def test_positive(self):self.assertEqual(len(self.run_check()['published_files']),27)
+    def test_positive(self):self.assertEqual(len(self.run_check()['published_files']),29)
     def test_exact_function_inventory(self):
         self.assertEqual(l.FUNCTIONS, frozenset((
             'api/auth-config/index','api/auth-proxy/index','api/auth/authorize/index',
             'api/auth/before-create/index','api/draft-submissions/index',
             'api/feedback/connect/index','api/feedback/disconnect/index',
-            'api/feedback/reports/index','api/feedback/status/index','api/health','api/recipes/index')))
+            'api/feedback/reports/index','api/feedback/status/index','api/health',
+            'api/recipe-sharing/index','api/recipes/index')))
     def test_draft_submission_required(self):
         (self.root/'functions/api/draft-submissions/index.func/bootstrap').unlink()
         with self.assertRaises(ValueError):self.run_check()
