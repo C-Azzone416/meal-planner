@@ -57,7 +57,9 @@ class PageTrace {
   documents: string[] = []
   recipeGets = 0
   counts = { pageErrors: 0, consoleErrors: 0, failedRequests: 0 }
-  constructor(readonly page: Page) {
+  readonly page: Page
+  constructor(page: Page) {
+    this.page = page
     page.on('pageerror', (error) => { this.counts.pageErrors++; keep(this.pageErrors, error?.message ?? error) })
     page.on('console', (message) => { if (message.type() === 'error') { this.counts.consoleErrors++; keep(this.consoleErrors, message.text()) } })
     page.on('requestfailed', (request) => { this.counts.failedRequests++; keep(this.failedRequests, `${request.method()} ${pathOf(request.url())} ${request.failure()?.errorText ?? 'unknown'}`) })
