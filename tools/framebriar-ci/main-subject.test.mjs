@@ -100,7 +100,7 @@ test('subjects never share dispatch history',()=>{
 // ---- policy.validateSource for the main subject and the Production build context ----
 const source=(ctx='reviewed-ci')=>{
  const path=ctx==='production-build' ? productionWorkflowPath : workflowPath
- return {input:{subject:'main',context:ctx,sha:main,pr:'',workflowSha:main,approvedWorkflowSha:main,repository:'owner/repo',actor:'owner',triggeringActor:'owner',event:'workflow_dispatch',ref:'refs/heads/main',workflowRef:`owner/repo/${path}@refs/heads/main`},repo:{full_name:'owner/repo',owner:{type:'User',login:'owner',id:1}},main:{commit:{sha:main}},base:{name:'main',commit:{sha:main}},run:{event:'workflow_dispatch',head_sha:main,path,repository:{full_name:'owner/repo'},actor:{login:'owner'}}}
+ return {input:{subject:'main',context:ctx,sha:main,pr:'',workflowSha:main,approvedWorkflowSha:main,trustedWorkflowSha:main,repository:'owner/repo',actor:'owner',triggeringActor:'owner',event:'workflow_dispatch',ref:'refs/heads/main',workflowRef:`owner/repo/${path}@refs/heads/main`},repo:{full_name:'owner/repo',owner:{type:'User',login:'owner',id:1}},main:{commit:{sha:main}},base:{name:'main',commit:{sha:main}},run:{event:'workflow_dispatch',head_sha:main,path,repository:{full_name:'owner/repo'},actor:{login:'owner'}}}
 }
 const check=s=>validateSource(s.input,s.repo,null,s.main,s.run,s.base)
 for(const ctx of ['reviewed-ci','production-build']) {
@@ -122,6 +122,34 @@ for(const ctx of ['reviewed-ci','production-build']) {
   ['run started from another revision',s=>s.run.head_sha=other],
  ]) test(`validateSource (${ctx}) rejects ${name}`,()=>{const s=source(ctx);mutate(s);assert.throws(()=>check(s))})
 }
+// ---- repository-variable pin: independent input, required only in the Production build context ----
+test('production-build requires the exact repository pin even when target, workflow and live main agree',()=>{
+ for(const [name,value] of [['missing',undefined],['empty',''],['null',null],['short',main.slice(0,39)],['long',main+'a'],['uppercase',main.toUpperCase()],['non-hex','g'.repeat(40)],['whitespace',` ${main}`],['stale',other],['number',1]]) {
+  const s=source('production-build');
+  if(value===undefined) delete s.input.trustedWorkflowSha; else s.input.trustedWorkflowSha=value
+  assert.equal(s.input.sha,s.input.workflowSha);assert.equal(s.input.sha,s.main.commit.sha)
+  assert.throws(()=>check(s),`${name} pin must be rejected`)
+ }
+ const ok=source('production-build');assert.equal(check(ok).sha,main)
+})
+test('production-build pin must equal target, workflow and live main individually',()=>{
+ // pin agrees with target and workflow, but live main moved
+ const a=source('production-build');a.main.commit.sha=other;a.base.commit.sha=other;assert.throws(()=>check(a))
+ // pin differs from target, workflow and main which all agree (a stale pin after a pin change)
+ const b=source('production-build');b.input.trustedWorkflowSha=other;assert.throws(()=>check(b),/pin/)
+ // the pin must not be satisfied by the approved-workflow input
+ const c=source('production-build');delete c.input.trustedWorkflowSha;c.input.approvedWorkflowSha=main;assert.throws(()=>check(c),/SHA/)
+})
+test('the pin is ignored by reviewed-ci (compatible) and cannot stand in for other identity checks',()=>{
+ const a=source('reviewed-ci');delete a.input.trustedWorkflowSha;assert.equal(check(a).sha,main)
+ const b=source('reviewed-ci');b.input.trustedWorkflowSha='not-a-sha';assert.equal(check(b).sha,main)
+ const c=source('production-build');c.input.sha=other;c.input.trustedWorkflowSha=other;assert.throws(()=>check(c))
+ const d=source('production-build');d.input.workflowSha=other;d.input.approvedWorkflowSha=other;assert.throws(()=>check(d))
+})
+test('pr and develop subjects are unchanged by the pin and still cannot use the production-build context',()=>{
+ for(const subject of ['pr','develop']){const s=source('production-build');s.input.subject=subject;assert.throws(()=>check(s))}
+ const dev=source('reviewed-ci');dev.input.subject='develop';dev.base.name='develop';dev.input.sha=main;dev.base.commit.sha=main;delete dev.input.trustedWorkflowSha;assert.equal(check(dev).subject,'develop')
+})
 test('the two contexts do not accept each other\'s workflow identity',()=>{
  const a=source('production-build');a.input.workflowRef=`owner/repo/${workflowPath}@refs/heads/main`;assert.throws(()=>check(a))
  const b=source('production-build');b.run.path=workflowPath;assert.throws(()=>check(b))

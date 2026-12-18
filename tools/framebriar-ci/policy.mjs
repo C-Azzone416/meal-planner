@@ -23,6 +23,14 @@ export function validateSource(input, repo, pr, main, run, base) {
   assert.equal(input.ref, 'refs/heads/main')
   assert.equal(input.workflowRef, `${input.repository}/${expectedPath}@refs/heads/main`)
   assert.equal(input.approvedWorkflowSha, input.workflowSha, 'Unapproved workflow revision')
+  if(context==='production-build') {
+    // The repository-variable pin (vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA) is an independent input here: no default and no
+    // fallback to the target. It must be a canonical SHA and equal target == dispatched workflow == live main.
+    sha(input.trustedWorkflowSha)
+    assert.equal(input.trustedWorkflowSha, input.sha, 'Trusted workflow pin differs from the target')
+    assert.equal(input.trustedWorkflowSha, input.workflowSha, 'Trusted workflow pin differs from the dispatched workflow')
+    assert.equal(input.trustedWorkflowSha, main.commit.sha, 'Trusted workflow pin differs from live main')
+  }
   assert.equal(main.commit.sha, input.workflowSha, 'Trusted main moved; dispatch and approve a new run')
   assert.equal(run.event, 'workflow_dispatch')
   assert.equal(run.head_sha, input.workflowSha)

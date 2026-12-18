@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { validateSource, validateEnvironment, manifestPolicy, manifestEntries, validateIncludedBase, subjects } from './policy.mjs'
-const input = {subject:process.env.SUBJECT ?? 'pr',context:process.env.VERIFY_CONTEXT ?? 'reviewed-ci',sha:process.env.TARGET_SHA, pr:process.env.PR_NUMBER, workflowSha:process.env.GITHUB_WORKFLOW_SHA, approvedWorkflowSha:process.env.APPROVED_WORKFLOW_SHA, repository:process.env.GITHUB_REPOSITORY, actor:process.env.GITHUB_ACTOR, triggeringActor:process.env.GITHUB_TRIGGERING_ACTOR, event:process.env.GITHUB_EVENT_NAME, ref:process.env.GITHUB_REF, workflowRef:process.env.GITHUB_WORKFLOW_REF}
+const input = {subject:process.env.SUBJECT ?? 'pr',context:process.env.VERIFY_CONTEXT ?? 'reviewed-ci',sha:process.env.TARGET_SHA, pr:process.env.PR_NUMBER, workflowSha:process.env.GITHUB_WORKFLOW_SHA, approvedWorkflowSha:process.env.APPROVED_WORKFLOW_SHA, trustedWorkflowSha:process.env.TRUSTED_WORKFLOW_SHA, repository:process.env.GITHUB_REPOSITORY, actor:process.env.GITHUB_ACTOR, triggeringActor:process.env.GITHUB_TRIGGERING_ACTOR, event:process.env.GITHUB_EVENT_NAME, ref:process.env.GITHUB_REF, workflowRef:process.env.GITHUB_WORKFLOW_REF}
 async function get(route) {
   const response = await fetch(`https://api.github.com/repos/${input.repository}${route ? `/${route}` : ""}`, {headers:{Authorization:`Bearer ${process.env.GH_TOKEN}`, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'}, redirect:'error', signal:AbortSignal.timeout(15000)})
   if (!response.ok) throw new Error('Required GitHub metadata unavailable')

@@ -134,6 +134,10 @@ test('the sparse closure really loads and the installer parses with ONLY those f
 test('Production build verifies the exact main subject and never prepares or guesses a feedback identity', () => {
   const verify = stepNamed(build, 'Verify exact live main, owner and environment policy; select private or public install')
   for (const line of ['VERIFY_CONTEXT: production-build', 'SUBJECT: main', 'TARGET_SHA: ${{ inputs.sha }}', 'APPROVED_WORKFLOW_SHA: ${{ inputs.sha }}', "PR_NUMBER: ''"]) assert.ok(verify.includes(line), line)
+  // The repository-variable pin is bound as its own input and is never the dispatch input.
+  assert.ok(verify.includes('TRUSTED_WORKFLOW_SHA: ${{ vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA }}'))
+  assert.equal(verify.split('TRUSTED_WORKFLOW_SHA:').length - 1, 1)
+  assert.doesNotMatch(verify, /TRUSTED_WORKFLOW_SHA: \$\{\{ inputs\./)
   assert.match(verify, /run: node trusted\/tools\/framebriar-ci\/verify\.mjs/)
   assert.doesNotMatch(code(prod), /prepare-build\.mjs|FRAMEBRIAR_ENABLED|FRAMEBRIAR_ALLOWED_ORIGIN|FRAMEBRIAR_APP_ID|FRAMEBRIAR_ENVIRONMENT|FRAMEBRIAR_SCREENSHOTS/)
 })
@@ -188,4 +192,19 @@ test('reviewed workflow offers the main subject for validation only; Preview sta
     const r = spawnSync('bash', ['-e', '-c', script], {env: {PATH: process.env.PATH, PREVIEW_REQUESTED: preview, SUBJECT: subject}, encoding: 'utf8'})
     assert.equal(r.status === 0, passes, `${preview}/${subject}`)
   }
+})
+
+test('fault mutation: binding the pin to inputs.sha, dropping it or defaulting it is detected', () => {
+  const verify = stepNamed(build, 'Verify exact live main, owner and environment policy; select private or public install')
+  const pinLine = 'TRUSTED_WORKFLOW_SHA: ${{ vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA }}'
+  const bound = text => text.includes(pinLine) && !/TRUSTED_WORKFLOW_SHA: \$\{\{ inputs\./.test(text) && !/TRUSTED_WORKFLOW_SHA: .*(\|\||'[0-9a-f]{40}')/.test(text)
+  assert.ok(bound(verify), 'the real step binds the repository variable')
+  assert.ok(!bound(verify.replace(pinLine, 'TRUSTED_WORKFLOW_SHA: ${{ inputs.sha }}')), 'inputs.sha binding must be detected')
+  assert.ok(!bound(verify.replace(`          ${pinLine}\n`, '')), 'a missing pin must be detected')
+  assert.ok(!bound(verify.replace(pinLine, "TRUSTED_WORKFLOW_SHA: ${{ vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA || inputs.sha }}")), 'a defaulted pin must be detected')
+  assert.ok(!bound(verify.replace(pinLine, `TRUSTED_WORKFLOW_SHA: '${'a'.repeat(40)}'`)), 'a hard-coded pin must be detected')
+  // verify.mjs consumes the variable by name and has no fallback to the target
+  const code2 = fs.readFileSync('tools/framebriar-ci/verify.mjs', 'utf8')
+  assert.match(code2, /trustedWorkflowSha:process\.env\.TRUSTED_WORKFLOW_SHA(?![^,}]*\?\?)/)
+  assert.doesNotMatch(code2, /TRUSTED_WORKFLOW_SHA\s*(\?\?|\|\|)/)
 })

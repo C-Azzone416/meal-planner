@@ -227,6 +227,8 @@ jobs:
       # Exact main only: inputs.sha must equal the dispatched workflow commit AND the live main tip, the actor must
       # be the owner, and the framebriar-ci environment policy must still hold. allow_non_tip releases are therefore
       # not buildable by this job (fail closed). The classifier is the same one the ordinary CI uses.
+      # The public/private classification is fail-closed scaffolding only: it is not a proven usable public Production
+      # build (the current postinstall needs the private SDK). No public-build flow is implemented here.
       - name: Verify exact live main, owner and environment policy; select private or public install
         id: source
         env:
@@ -236,6 +238,8 @@ jobs:
           TARGET_SHA: ${{ inputs.sha }}
           PR_NUMBER: ''
           APPROVED_WORKFLOW_SHA: ${{ inputs.sha }}
+          # The repository-variable pin, never inputs.sha: verify.mjs requires pin == target == workflow == live main.
+          TRUSTED_WORKFLOW_SHA: ${{ vars.FRAMEBRIAR_TRUSTED_WORKFLOW_SHA }}
           INSTALL_ROOT: ${{ runner.temp }}/framebriar-install
         run: node trusted/tools/framebriar-ci/verify.mjs
 
