@@ -21,14 +21,14 @@ export interface MealRef {
   label: string
 }
 
-export type ShoppingRowStatus = 'todo' | 'checked' | 'needs-more'
+export type ShoppingRowStatus = 'todo' | 'checked' | 'needs-more' | 'recheck'
 
 export interface ShoppingRow {
   /** Stable item key: normalised name + '|' + unit. Progress is stored under this. */
   key: string
   name: string
   unit: string
-  /** Total required (scaled + rounded); null for "running low" pantry rows. */
+  /** Total required (scaled + rounded). Null for unspecified amounts and running-low staples. */
   quantity: number | null
   /** Display amount, e.g. "2 lb", "½ bunch", "3", "running low". */
   amount: string
@@ -38,12 +38,12 @@ export interface ShoppingRow {
   mealsLabel: string
   source: 'recipe' | 'pantry-low'
   status: ShoppingRowStatus
-  /** True only when status === 'checked'. A 'needs-more' row renders unchecked. */
+  /** True only when status === 'checked'. Unknown purchases require confirmation. */
   checked: boolean
   checkedQuantity: number | null
   /** For 'needs-more': how much more to buy. */
   shortfall: number | null
-  /** For 'needs-more': "need 1 more lb (you checked 2 lb)". */
+  /** Why this earlier check needs attention. */
   note: string | null
 }
 
@@ -67,6 +67,7 @@ export interface NoLongerNeededRow {
 }
 
 export interface ShoppingList {
+  incomplete: boolean
   rows: ShoppingRow[]
   /** Grouped by aisle in AISLES order; empty aisles omitted. */
   groups: ShoppingGroup[]
@@ -128,6 +129,7 @@ export interface RemovedPrepTask {
 }
 
 export interface PrepPlan {
+  incomplete: boolean
   prepDay: DayIndex
   tasks: PrepTask[]
   /** Done tasks whose meal is no longer planned; dismissable. */
@@ -166,6 +168,12 @@ export function roundQuantity(quantity: number, unit: string): number {
   const step = QUARTER_UNITS.has(u) ? 0.25 : HALF_UNITS.has(u) ? 0.5 : 1
   const rounded = Math.ceil(quantity / step - EPSILON) * step
   return Math.max(rounded, step)
+}
+
+// A planned id may be a hosted recipe whose contents are still unavailable.
+// Missing rows are not evidence of removal until every planned meal is resolved.
+function incompletePlan(state: PlanInput, resolved: number): boolean {
+  return resolved < state.plan.nights.filter((night) => night.status === 'planned').length
 }
 
 function mealsOf(state: PlanInput): { meal: MealRef; recipe: Recipe; servings: number; factor: number }[] {
@@ -253,9 +261,13 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
     let shortfall: number | null = null
     if (progress) {
       status = 'checked'
-      if (base.quantity !== null && progress.checkedQuantity !== null && base.quantity > progress.checkedQuantity + EPSILON) {
-        status = 'needs-more'
-        shortfall = base.quantity - progress.checkedQuantity
+      if (base.quantity !== null) {
+        if (progress.checkedQuantity === null) {
+          status = 'recheck'
+        } else if (base.quantity > progress.checkedQuantity + EPSILON) {
+          status = 'needs-more'
+          shortfall = base.quantity - progress.checkedQuantity
+        }
       }
     }
     return {
@@ -266,8 +278,9 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
       checked: status === 'checked',
       checkedQuantity: progress?.checkedQuantity ?? null,
       shortfall,
-      note:
-        status === 'needs-more' && shortfall !== null && progress
+      note: status === 'recheck'
+        ? `Previously checked without an amount. Check again to confirm ${formatAmount(base.quantity, base.unit)}.`
+        : status === 'needs-more' && shortfall !== null && progress
           ? `need ${moreLabel(shortfall, base.unit)} (you checked ${formatAmount(progress.checkedQuantity, base.unit)})`
           : null,
     }
@@ -307,7 +320,8 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
   }))
 
   const liveKeys = new Set(rows.map((row) => row.key))
-  const noLongerNeeded: NoLongerNeededRow[] = Object.entries(shoppingChecked)
+  const incomplete = incompletePlan(state, planned.length)
+  const noLongerNeeded: NoLongerNeededRow[] = incomplete ? [] : Object.entries(shoppingChecked)
     .filter(([key]) => !liveKeys.has(key))
     .map(([key, progress]) => ({
       key,
@@ -321,7 +335,7 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
 
   const checked = rows.filter((row) => row.checked).length
   const unassigned = rows.filter((row) => row.meals.length === 0)
-  return { rows, groups, byMeal, unassigned, noLongerNeeded, counts: { total: rows.length, toBuy: rows.length - checked, checked } }
+  return { incomplete, rows, groups, byMeal, unassigned, noLongerNeeded, counts: { total: rows.length, toBuy: rows.length - checked, checked } }
 }
 
 function pantryDisplayName(state: PlanInput, pantryKey: string): string | undefined {
@@ -367,7 +381,8 @@ export function derivePrep(state: PrepInput): PrepPlan {
   const { prepDone } = state.progress
   const tasks: PrepTask[] = []
 
-  for (const { meal, recipe, factor } of mealsOf(state)) {
+  const planned = mealsOf(state)
+  for (const { meal, recipe, factor } of planned) {
     for (const step of recipe.prepAhead) {
       const key = prepKey(recipe.id, step.id)
       const record = prepDone[key]
@@ -405,11 +420,13 @@ export function derivePrep(state: PrepInput): PrepPlan {
   }
 
   const live = new Set(tasks.map((task) => task.key))
-  const doneNoLongerPlanned: RemovedPrepTask[] = Object.entries(prepDone)
+  const incomplete = incompletePlan(state, planned.length)
+  const doneNoLongerPlanned: RemovedPrepTask[] = incomplete ? [] : Object.entries(prepDone)
     .filter(([key]) => !live.has(key))
     .map(([key, record]) => ({ key, text: record.text, minutes: record.minutes, mealTitle: record.mealTitle }))
 
   return {
+    incomplete,
     prepDay,
     tasks,
     doneNoLongerPlanned,

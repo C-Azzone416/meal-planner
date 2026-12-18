@@ -10,7 +10,7 @@ function Row({ row }: { row: DeepReadonly<ShoppingRow> }) {
   const { toggleShoppingChecked, togglePantryLow } = usePlanner()
   const id = useId()
   const amountId = useId()
-  const cls = `sp-row${row.checked ? ' sp-row--checked' : ''}${row.status === 'needs-more' ? ' sp-row--needs-more' : ''}`
+  const cls = `sp-row${row.checked ? ' sp-row--checked' : ''}${row.status === 'needs-more' || row.status === 'recheck' ? ' sp-row--needs-more' : ''}`
   return (
     <div className={cls}>
       <label className="sp-check" htmlFor={id}>
@@ -36,15 +36,15 @@ export function ShoppingPage() {
   const [view, setView] = useState<'list' | 'pantry'>('list')
   const [grouping, setGrouping] = useState<'aisle' | 'meal'>('aisle')
   const lowCount = pantry.filter((item) => item.low).length
-  const { counts, noLongerNeeded } = shopping
-  const empty = counts.total === 0 && noLongerNeeded.length === 0
+  const { incomplete, counts, noLongerNeeded } = shopping
+  const empty = !incomplete && counts.total === 0 && noLongerNeeded.length === 0
 
   return <>
     <FridgePanel className="hero-panel shopping-hero">
       <div>
         <PaperTitle words={['shopping', 'list']} />
         <p className="script-copy">
-          {counts.total === 0 ? 'nothing to buy yet' : `${counts.toBuy} to buy · ${counts.total} items · for this week’s dinners`}
+          {incomplete ? 'Partial list · some planned recipes are unavailable. Your checks are kept.' : counts.total === 0 ? 'nothing to buy yet' : `${counts.toBuy} to buy · ${counts.total} items · for this week’s dinners`}
         </p>
       </div>
       <div className="shopping-controls">
@@ -66,7 +66,7 @@ export function ShoppingPage() {
         <section aria-labelledby="pantry-heading">
           <h2 id="pantry-heading">Pantry shelf</h2>
           <p className="sp-section-note">Staples never go on the list unless you mark them running low. Low items appear under Pantry aisle.</p>
-          {pantry.length === 0 && <p className="empty-state">No pantry staples in your saved recipes yet.</p>}
+          {!incomplete && pantry.length === 0 && <p className="empty-state">No pantry staples in your saved recipes yet.</p>}
           <div className="sp-grid">
             {pantry.map((item) => (
               <div className="sp-row" key={item.key}>
@@ -75,9 +75,11 @@ export function ShoppingPage() {
                   <span className="sp-meals">
                     {item.usedBy.length > 0
                       ? `used by: ${[...new Set(item.usedBy.map((meal) => meal.label))].join(' + ')}`
-                      : item.usedByRecipes.length > 0
-                        ? `not needed this week · in ${item.usedByRecipes.length} saved recipe${item.usedByRecipes.length === 1 ? '' : 's'}`
-                        : 'not in any saved recipe'}
+                      : incomplete
+                        ? 'Some recipe details are unavailable.'
+                        : item.usedByRecipes.length > 0
+                          ? `not needed this week · in ${item.usedByRecipes.length} saved recipe${item.usedByRecipes.length === 1 ? '' : 's'}`
+                          : 'not in any saved recipe'}
                   </span>
                   {item.low && <span className="sp-pantry-note">On your shopping list under Pantry aisle</span>}
                 </div>
@@ -116,7 +118,7 @@ export function ShoppingPage() {
               {shopping.unassigned.length > 0 && (
                 <section className="sp-group sp-section" aria-label="Pantry top-ups">
                   <h2>Pantry top-ups</h2>
-                  <p className="sp-section-note">Running low, and not needed by a dinner this week.</p>
+                  <p className="sp-section-note">{incomplete ? 'Running low. Meal details may be incomplete.' : 'Running low, and not needed by a dinner this week.'}</p>
                   {shopping.unassigned.map((row) => <Row key={row.key} row={row} />)}
                 </section>
               )}

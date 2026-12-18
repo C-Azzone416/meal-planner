@@ -30,12 +30,21 @@ function MainLinks({ mobile = false }: { mobile?: boolean }) {
 
 export function AppShell({ children, onSignOut }: { children: ReactNode; onSignOut?: () => void }) {
   const { pathname } = useLocation()
-  const { persistenceNotice, legacyNotice, retryPersistence } = usePlanner()
+  const { persistenceNotice, persistenceStatus, legacyNotice, retryPersistence } = usePlanner()
   return (
     <div className={pathname === '/week' ? 'app-shell app-shell--week' : 'app-shell'}>
       <OfflineBanner />
       {!pathname.startsWith('/recipes') && <RecipeLoadNotice />}
-      {persistenceNotice && <div className="reset-notice" role="alert"><span>{persistenceNotice}</span><button type="button" onClick={retryPersistence}>Retry saving</button></div>}
+      {persistenceNotice && (
+        <div className="reset-notice" role="alert">
+          <span>{persistenceNotice}</span>
+          {persistenceStatus === 'conflict'
+            ? <button type="button" onClick={() => {
+                if (window.confirm('Discard unsaved changes in this tab and reload the latest planner?')) window.location.reload()
+              }}>Reload latest</button>
+            : <button type="button" onClick={retryPersistence}>Retry saving</button>}
+        </div>
+      )}
       {legacyNotice && <p className="reset-notice" role="status">{legacyNotice}</p>}
       <header className="brand-row">
         <NavLink to="/week" className="wordmark">dinner, sorted.</NavLink>

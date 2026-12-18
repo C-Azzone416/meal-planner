@@ -198,9 +198,10 @@ export function reducer(state: PlannerState, action: PlannerAction): PlannerStat
 
     case 'shopping/toggle': {
       const { shoppingChecked } = state.progress
-      const row = deriveShopping(state).rows.find((candidate) => candidate.key === action.key)
+      const shopping = deriveShopping(state)
+      const row = shopping.rows.find((candidate) => candidate.key === action.key)
       if (!row) {
-        return action.key in shoppingChecked
+        return shopping.noLongerNeeded.some((item) => item.key === action.key)
           ? { ...state, progress: { ...state.progress, shoppingChecked: without(shoppingChecked, action.key) } }
           : state
       }
@@ -211,9 +212,10 @@ export function reducer(state: PlannerState, action: PlannerAction): PlannerStat
     }
     case 'prep/toggle': {
       const { prepDone } = state.progress
-      const task = derivePrep(state).tasks.find((candidate) => candidate.key === action.key)
+      const prep = derivePrep(state)
+      const task = prep.tasks.find((candidate) => candidate.key === action.key)
       if (!task) {
-        return action.key in prepDone
+        return prep.doneNoLongerPlanned.some((item) => item.key === action.key)
           ? { ...state, progress: { ...state.progress, prepDone: without(prepDone, action.key) } }
           : state
       }
@@ -246,12 +248,10 @@ export function reducer(state: PlannerState, action: PlannerAction): PlannerStat
     }
     case 'dismiss': {
       if (action.kind === 'shopping') {
-        const live = deriveShopping(state).rows.some((row) => row.key === action.key)
-        if (live || !(action.key in state.progress.shoppingChecked)) return state
+        if (!deriveShopping(state).noLongerNeeded.some((row) => row.key === action.key)) return state
         return { ...state, progress: { ...state.progress, shoppingChecked: without(state.progress.shoppingChecked, action.key) } }
       }
-      const live = derivePrep(state).tasks.some((task) => task.key === action.key)
-      if (live || !(action.key in state.progress.prepDone)) return state
+      if (!derivePrep(state).doneNoLongerPlanned.some((task) => task.key === action.key)) return state
       return { ...state, progress: { ...state.progress, prepDone: without(state.progress.prepDone, action.key) } }
     }
 

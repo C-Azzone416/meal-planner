@@ -212,3 +212,79 @@ test('the add form shows no outage warning when recipe requests work', async () 
   await waitFor(() => expect(fetcher).toHaveBeenCalled())
   expect(screen.queryByText(/Saving is likely unavailable/)).toBeNull()
 })
+
+test('cold reload, 503 and retry keep planned groceries and completed prep safe', async () => {
+  const dinner = record('Garden dinner')
+  dinner.content.shortName = 'garden'
+  dinner.content.ingredients[0].name = 'purple cauliflower'
+  dinner.content.ingredients[3].name = 'garden salt'
+  dinner.content.prepAhead[0].text = 'Wash cauliflower'
+  database = [dinner]
+  const first = mount(`/recipes/${id}`)
+  fireEvent.click(await screen.findByRole('button', { name: /Add to week · Tuesday/ }))
+  const grocery = { name: /purple cauliflower/ }
+  const task = { name: /Wash cauliflower/ }
+  await act(() => first.router.navigate('/shopping'))
+  fireEvent.click(screen.getByRole('checkbox', grocery))
+  const pantry = () => fireEvent.click(screen.getByRole('button', { name: /Pantry shelf/ }))
+  const salt = () => screen.getByRole('button', { name: 'garden salt running low' })
+  pantry()
+  fireEvent.click(salt())
+  await act(() => first.router.navigate('/prep'))
+  fireEvent.click(screen.getByRole('checkbox', task))
+  first.unmount()
+
+  const pending = deferred<Response>()
+  fetcher.mockImplementationOnce(() => pending.promise)
+  const second = mount('/shopping')
+  const checkIncomplete = () => {
+    expect(screen.getByText(/Partial list/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Dismiss .*cauliflower/ })).toBeNull()
+    expect(screen.queryByRole('region', { name: /no longer/i })).toBeNull()
+  }
+  await screen.findByText(/Partial list/)
+  checkIncomplete()
+  fireEvent.click(screen.getByRole('button', { name: 'By meal' }))
+  expect(screen.getByText('Running low. Meal details may be incomplete.')).toBeTruthy()
+  pantry()
+  expect(salt().closest('.sp-row')?.textContent).toContain('Some recipe details are unavailable.')
+  expect(screen.queryByText(/not needed this week|not in any saved recipe/)).toBeNull()
+  await act(() => second.router.navigate('/prep'))
+  checkIncomplete()
+  await act(async () => pending.resolve(json({}, 503)))
+  await screen.findByRole('button', { name: 'Retry loading recipes' })
+  checkIncomplete()
+  await act(() => second.router.navigate('/shopping'))
+  checkIncomplete()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry loading recipes' }))
+  expect((await screen.findByRole('checkbox', grocery) as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByText(/Partial list/)).toBeNull()
+  pantry()
+  expect(salt().closest('.sp-row')?.textContent).toContain('used by: garden')
+  expect(salt().getAttribute('aria-pressed')).toBe('true')
+  await act(() => second.router.navigate('/prep'))
+  expect((screen.getByRole('checkbox', task) as HTMLInputElement).checked).toBe(true)
+  expect(writes()).toHaveLength(0)
+})
+
+test('a stale shopping tab keeps edits visible until the user chooses to reload', async () => {
+  mount('/shopping')
+  const box = await screen.findByRole('checkbox', { name: /^broccoli/ })
+  const key = accountStorageKey('account-a')
+  const newer = JSON.parse(localStorage.getItem(key)!)
+  newer.state.pantryLow.push('soy sauce')
+  const latest = JSON.stringify(newer)
+  localStorage.setItem(key, latest)
+  fireEvent.click(box)
+  expect((await screen.findByRole('alert')).textContent).toContain('Another tab changed this planner')
+  expect(screen.queryByRole('button', { name: 'Retry saving' })).toBeNull()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }))
+    expect(confirm).toHaveBeenCalledOnce()
+    expect((box as HTMLInputElement).checked).toBe(true)
+    expect(localStorage.getItem(key)).toBe(latest)
+  } finally {
+    confirm.mockRestore()
+  }
+})

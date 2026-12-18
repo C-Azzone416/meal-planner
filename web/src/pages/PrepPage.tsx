@@ -7,7 +7,7 @@ import '../styles/shopping-prep.css'
 
 export function PrepPage() {
   const { prep, summary, togglePrepDone, confirmPrepTopUp, dismissNoLongerNeeded } = usePlanner()
-  const { tasks, totals, doneNoLongerPlanned } = prep
+  const { incomplete, tasks, totals, doneNoLongerPlanned } = prep
   const warnings = tasks.filter((task) => task.warning)
   const stored = tasks.filter((task) => task.storageNote)
   // "Nothing to prep" means nothing is planned, not merely that no planned recipe has prep-ahead steps.
@@ -18,7 +18,7 @@ export function PrepPage() {
     <FridgePanel className="hero-panel prep-hero">
       <div>
         <PaperTitle words={[prepDayName, 'prep']} />
-        <p className="script-copy">one pass · stove and board used once</p>
+        <p className="script-copy">{incomplete ? 'Partial list · some planned recipes are unavailable. Your checks are kept.' : 'one pass · stove and board used once'}</p>
       </div>
       <div className="progress-block">
         <p><strong className="big-number">{totals.minutes}</strong> min planned · {totals.done} of {totals.tasks} done · {totals.minutesLeft} min left</p>
@@ -41,7 +41,7 @@ export function PrepPage() {
         <div className="prep-layout">
           <div>
             <h2>In this order</h2>
-            {tasks.length === 0 && <p className="sp-section-note">None of this week’s dinners have prep-ahead steps.</p>}
+            {!incomplete && tasks.length === 0 && <p className="sp-section-note">None of this week’s dinners have prep-ahead steps.</p>}
             <div className="task-list">
               {tasks.map((task) => (
                 <div className="sp-prep-item" key={task.key}>

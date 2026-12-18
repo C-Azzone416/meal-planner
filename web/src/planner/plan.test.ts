@@ -299,6 +299,18 @@ describe('undo', () => {
     expect(run(state, { type: 'undo' })).toBe(state) // nothing further to undo
   })
 
+  test('undo restores the plan but preserves later shopping and prep edits', () => {
+    const state = run(cleanSeed(),
+      { type: 'plan/skip', day: 4 },
+      { type: 'shopping/toggle', key: 'broccoli|head' },
+      { type: 'prep/toggle', key: 'gochujang-chicken:marinade' },
+      { type: 'undo' },
+    )
+    expect(state.plan.nights[4].status).toBe('planned')
+    expect(state.progress.shoppingChecked['broccoli|head']).toBeDefined()
+    expect(state.progress.prepDone['gochujang-chicken:marinade']).toBeDefined()
+  })
+
   test('revision keeps increasing, including through undo', () => {
     let state = run(createSeedState(), { type: 'plan/skip', day: 1 })
     expect(state.plan.revision).toBe(1)
