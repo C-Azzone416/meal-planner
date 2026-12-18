@@ -102,7 +102,7 @@ if [[ $rc -eq 0 && "$(sed -n 5p "$tmp/args")" == "--log-opts=-m --full-history -
 exit_class() { # NAME STUB_RC WANT_RC WANT_TEXT
   local rc=0; clear_stub
   STUB_RC="$2" run_stub "$tip" || rc=$?
-  if [[ $rc -eq $3 ]] && grep -Fq -- "$4" "$tmp/out"; then pass "$1"; else bad "$1 (rc=$rc)"; fi
+  if [[ $rc -eq $3 ]] && { [[ -z "$4" ]] || grep -Fq -- "$4" "$tmp/out"; }; then pass "$1"; else bad "$1 (rc=$rc)"; fi
 }
 exit_class "scanner exit 0 is clean"                    0 0 ""
 exit_class "scanner findings code (3) is a finding"     3 1 "secrets found"
@@ -133,6 +133,7 @@ refused_policy "an untracked .gitleaksignore"           .gitleaksignore file
 refused_policy ".gitleaksignore as a symlink"           .gitleaksignore symlink
 refused_policy ".gitleaks.toml as a dangling symlink"   .gitleaks.toml dangling
 refused_policy ".gitleaksignore seen from a subdirectory" .gitleaksignore file "$repo/sub"
+mkdir -p "$repo/.git/info" # --template= leaves no info/ directory
 echo ".gitleaks.toml" >> "$repo/.git/info/exclude"
 echo "x = 1" > "$repo/.gitleaks.toml"
 if [[ -z "$(git -C "$repo" status --porcelain --untracked-files=all | grep -F .gitleaks.toml || true)" ]] && git -C "$repo" check-ignore -q .gitleaks.toml; then
