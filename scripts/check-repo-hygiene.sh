@@ -12,7 +12,8 @@
 # --history   the same for every commit reachable from TIP (CI when there is no usable base).
 # Without a second argument only TIP's tree is checked.
 #
-# Any failure to resolve a commit or enumerate objects fails the check; nothing is skipped silently.
+# Any failure to resolve a commit, enumerate objects or read a blob's size (missing, unreadable or non-numeric,
+# as in a partial clone or a corrupt repository) fails the check; nothing is skipped silently.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -56,7 +57,7 @@ case "$base_arg" in
     ;;
 esac
 
-# check_path PATH SIZE WHERE
+# check_path PATH SIZE WHERE   (SIZE is a byte count, or "-" for a gitlink, which only gets the path policy)
 check_path() {
   local path="$1" size="$2" where="$3"
   case "$path" in
@@ -69,7 +70,13 @@ check_path() {
       failed=1
       ;;
   esac
-  if [[ "$size" =~ ^[0-9]+$ ]] && (( size > max_bytes )); then
+  if [[ "$size" == - ]]; then # a gitlink: there is no blob to size
+    return
+  fi
+  if ! [[ "$size" =~ ^[0-9]+$ ]]; then # a missing or unreadable blob must never pass unchecked
+    echo "repository hygiene: object size unavailable in $where: $path" >&2
+    failed=1
+  elif (( size > max_bytes )); then
     echo "repository hygiene: file exceeds 1 MiB in $where: $path ($size bytes)" >&2
     failed=1
   fi
@@ -88,7 +95,7 @@ while IFS= read -r -d '' record; do
   # Blobs have a size; gitlinks (submodule entries, type "commit") only get the path policy.
   case "${2:-}" in
     blob) check_path "$path" "${4:-}" "$tip_arg" ;;
-    commit) check_path "$path" "" "$tip_arg" ;;
+    commit) check_path "$path" - "$tip_arg" ;;
   esac
 done < "$tmp/tree"
 
@@ -114,7 +121,7 @@ if (( ${#rev_args[@]} > 0 )); then
     # shellcheck disable=SC2086 # meta is five space-separated fields
     set -- $meta
     if [[ "${2:-}" == 160000 ]]; then # submodule pointer: path policy only, there is no blob to size
-      check_path "$path" "" "$range_label"
+      check_path "$path" - "$range_label"
       continue
     fi
     printf '%s\n' "${4:-}" >> "$tmp/new-shas"
@@ -122,6 +129,13 @@ if (( ${#rev_args[@]} > 0 )); then
   done < "$tmp/changes"
   if ! git cat-file --batch-check='%(objectsize)' < "$tmp/new-shas" > "$tmp/new-sizes"; then
     echo "repository hygiene: could not read object sizes: $range_label" >&2
+    exit 1
+  fi
+  # One size line per new object: a count mismatch is a failure, never a silent skip.
+  expected="$(wc -l < "$tmp/new-shas")"
+  actual="$(wc -l < "$tmp/new-sizes")"
+  if [[ "${expected//[[:space:]]/}" != "${actual//[[:space:]]/}" ]]; then
+    echo "repository hygiene: object size count mismatch: $range_label" >&2
     exit 1
   fi
   while IFS= read -r size && IFS= read -r -d '' path <&3; do

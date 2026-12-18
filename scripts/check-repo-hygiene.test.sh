@@ -2,6 +2,11 @@
 # Tests for check-repo-hygiene.sh against throwaway repositories.
 set -euo pipefail
 
+# Hermetic Git: the user's global and system configuration (hooks paths, templates, signing) never applies to the
+# throwaway repositories, and none of them has a hook.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+new_repo() { git init -q --template= -b main "$1"; git -C "$1" config core.hooksPath /dev/null; git -C "$1" config user.email test@example.test; git -C "$1" config user.name test; git -C "$1" config commit.gpgsign false; }
+
 script="$(cd "$(dirname "$0")" && pwd)/check-repo-hygiene.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/meal-planner-hygiene-test.XXXXXX")"
 # Remove only this script's own mktemp directory: never a variable-expanded recursive delete.
@@ -15,10 +20,7 @@ trap cleanup EXIT HUP INT TERM
 failures=0
 
 repo="$tmp/repo"
-git init -q -b main "$repo"
-git -C "$repo" config user.email test@example.test
-git -C "$repo" config user.name test
-git -C "$repo" config commit.gpgsign false
+new_repo "$repo"
 commit() { git -C "$repo" add -A -f && git -C "$repo" commit -q -m "$1" && git -C "$repo" rev-parse HEAD; }
 
 echo ok > "$repo/README.md"
@@ -127,7 +129,7 @@ tip_clean="$(commit "later clean commit")"
 expect "tip tree alone misses an old .env"    0 "" "$tip_clean"
 expect "--history finds an old .env"          1 ".env" "$tip_clean" --history
 expect "--outgoing finds an old .env"         1 ".env" "$tip_clean" --outgoing
-git init -q --bare "$tmp/remote.git"
+git init -q --template= --bare "$tmp/remote.git"
 git -C "$repo" remote add origin "$tmp/remote.git"
 git -C "$repo" push -q origin "$env_removed:refs/heads/seen"
 git -C "$repo" fetch -q origin
@@ -137,10 +139,7 @@ expect "unknown option fails"                 64 "unknown option" "$tip_clean" -
 
 # Failures to enumerate must fail, not pass silently.
 broken="$tmp/broken"
-git init -q -b main "$broken"
-git -C "$broken" config user.email test@example.test
-git -C "$broken" config user.name test
-git -C "$broken" config commit.gpgsign false
+new_repo "$broken"
 echo one > "$broken/a.txt"
 git -C "$broken" add -A && git -C "$broken" commit -q -m one
 first="$(git -C "$broken" rev-parse HEAD)"
@@ -156,6 +155,60 @@ if [[ $rc -eq 0 ]]; then echo "FAIL missing tree object must fail the tip check"
 rc=0
 (cd "$broken" && bash "$script" "$second" "$first") > /dev/null 2> "$tmp/err" || rc=$?
 if [[ $rc -eq 0 ]]; then echo "FAIL missing tree object must fail the range check"; failures=$((failures + 1)); else echo "ok   missing tree object fails the range check"; fi
+
+# A blob whose size cannot be read (partial clone, corruption) must fail in BOTH paths, never be skipped.
+# Fault injection on owned synthetic repositories only: one new blob's loose object file is removed.
+sizerepo="$tmp/sizes"
+new_repo "$sizerepo"
+echo a > "$sizerepo/a.txt"
+git -C "$sizerepo" add -A && git -C "$sizerepo" commit -q -m a
+size_a="$(git -C "$sizerepo" rev-parse HEAD)"
+echo "payload that will go missing" > "$sizerepo/gone.txt"
+git -C "$sizerepo" add -A && git -C "$sizerepo" commit -q -m "add gone"
+size_b="$(git -C "$sizerepo" rev-parse HEAD)"
+git -C "$sizerepo" rm -q -f gone.txt && git -C "$sizerepo" commit -q -m "remove gone"
+size_c="$(git -C "$sizerepo" rev-parse HEAD)"
+gone_blob="$(git -C "$sizerepo" rev-parse "$size_b:gone.txt")"
+gone_file="$sizerepo/.git/objects/${gone_blob:0:2}/${gone_blob:2}"
+if [[ -f "$gone_file" ]]; then
+  chmod u+w "$sizerepo/.git/objects/${gone_blob:0:2}" "$gone_file"
+  find "$sizerepo/.git/objects/${gone_blob:0:2}" -name "${gone_blob:2}" -type f -delete
+fi
+if git -C "$sizerepo" cat-file -e "$gone_blob" 2> /dev/null; then echo "FAIL fault injection did not remove the blob"; failures=$((failures + 1)); fi
+sexpect() { # NAME WANT PATTERN REPO -- args...
+  local name="$1" want="$2" pattern="$3" rdir="$4"; shift 5
+  local rc=0
+  (cd "$rdir" && bash "$script" "$@") > "$tmp/out" 2> "$tmp/err" || rc=$?
+  if [[ $rc -ne $want ]]; then echo "FAIL $name: want rc=$want got rc=$rc"; cat "$tmp/err"; failures=$((failures + 1)); return; fi
+  if [[ -n "$pattern" ]] && ! grep -Fq -- "$pattern" "$tmp/err"; then echo "FAIL $name: stderr lacks '$pattern'"; cat "$tmp/err"; failures=$((failures + 1)); return; fi
+  echo "ok   $name"
+}
+sexpect "tip tree without the missing blob is fine"  0 "" "$sizerepo" -- "$size_c"
+sexpect "range with a missing blob fails (size unavailable)" 1 "object size unavailable" "$sizerepo" -- "$size_c" "$size_a"
+sexpect "tip with a missing blob fails (size unavailable)"   1 "object size unavailable" "$sizerepo" -- "$size_b"
+
+# A size that is not a number, or a short answer, must fail too (a git stub answers cat-file --batch-check).
+realgit="$(command -v git)"
+mkdir "$tmp/gitstub"
+cat > "$tmp/gitstub/git" <<STUB
+#!/bin/sh
+if [ "\$1" = cat-file ] && [ "\${STUB_SIZES:-}" != real ]; then
+  cat > /dev/null
+  case "\${STUB_SIZES:-}" in
+    garbage) echo notanumber ;;
+    short) ;;
+  esac
+  exit 0
+fi
+exec "$realgit" "\$@"
+STUB
+chmod +x "$tmp/gitstub/git"
+rc=0; (cd "$repo" && PATH="$tmp/gitstub:$PATH" STUB_SIZES=garbage bash "$script" "$symlink_ok" "$allowed") > /dev/null 2> "$tmp/err" || rc=$?
+if [[ $rc -eq 1 ]] && grep -Fq "object size unavailable" "$tmp/err"; then echo "ok   a non-numeric size fails the range check"; else echo "FAIL non-numeric size rc=$rc"; cat "$tmp/err"; failures=$((failures + 1)); fi
+rc=0; (cd "$repo" && PATH="$tmp/gitstub:$PATH" STUB_SIZES=short bash "$script" "$symlink_ok" "$allowed") > /dev/null 2> "$tmp/err" || rc=$?
+if [[ $rc -eq 1 ]] && grep -Fq "size count mismatch" "$tmp/err"; then echo "ok   a missing size line fails the range check"; else echo "FAIL missing size line rc=$rc"; cat "$tmp/err"; failures=$((failures + 1)); fi
+rc=0; (cd "$repo" && PATH="$tmp/gitstub:$PATH" STUB_SIZES=real bash "$script" "$symlink_ok" "$allowed") > /dev/null 2> "$tmp/err" || rc=$?
+if [[ $rc -eq 0 ]]; then echo "ok   the git stub passes real answers through (control)"; else echo "FAIL git stub control rc=$rc"; cat "$tmp/err"; failures=$((failures + 1)); fi
 
 if (( failures > 0 )); then
   echo "check-repo-hygiene: $failures failure(s)" >&2

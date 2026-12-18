@@ -25,8 +25,7 @@ if [[ "${AFFECTED_RESULT:-}" != "success" ]]; then
 fi
 
 # The scans always run, never depend on classification, and must pass.
-SCANS="${SCANS:-secrets hygiene}"
-for n in $SCANS; do
+for n in secrets hygiene; do
   u="$(upper "$n")"
   res_var="RES_$u"
   res="${!res_var:-}"
