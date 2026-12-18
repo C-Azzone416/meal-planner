@@ -17,7 +17,7 @@ import os,sys,signal
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 with open(os.environ['TEST_LOG'],'a') as f: f.write(sys.argv[1]+'\\n')
 if sys.argv[1]=='version':
- print(sys.argv[-1]+': '+os.environ.get('TEST_VERSION','go1.26.11'),flush=True)
+ print(sys.argv[-1]+': '+os.environ.get('TEST_VERSION','go1.26.12'),flush=True)
  # Larger than a pipe buffer, reliably exposing the previous head SIGPIPE.
  for i in range(128): sys.stdout.write('synthetic module metadata '+('x'*16384)+'\\n')
  sys.stdout.flush()
@@ -37,7 +37,7 @@ os.execv('/usr/bin/find',['find']+sys.argv[1:])
   try { run({check,calls,env,functions,log}) } finally { fs.rmSync(root,{recursive:true,force:true}) }
 }
 test('reproduces old pipeline SIGPIPE141; complete metadata collection scans every binary', () => fixture(({check,calls,env,functions,log}) => {
-  const old = spawnSync('bash',['-o','pipefail','-c',`go version -m "$1" | head -n1 | grep -E 'go1\\.26\\.11$' >/dev/null`,'test',path.join(functions,'one.func','bootstrap')],{env,encoding:'utf8'})
+  const old = spawnSync('bash',['-o','pipefail','-c',`go version -m "$1" | head -n1 | grep -E 'go1\\.26\\.12$' >/dev/null`,'test',path.join(functions,'one.func','bootstrap')],{env,encoding:'utf8'})
   assert.equal(old.status,141)
   fs.writeFileSync(log,'')
   assert.equal(check().status,0)
@@ -52,7 +52,7 @@ test('find partial output failure is propagated before scanning anything', () =>
   assert.deepEqual(calls(),[])
 }))
 test('exact compiler check and vulnerability scanner still fail closed', () => {
-  for (const version of ['go1.26.10','go1.26.12','go1.26.11 extra','']) fixture(({check,calls}) => {
+  for (const version of ['go1.26.10','go1.26.11','go1.26.13','go1.26.12 extra','']) fixture(({check,calls}) => {
     assert.notEqual(check({TEST_VERSION:version}).status,0)
     assert.deepEqual(calls(),['version'])
   })
