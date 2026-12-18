@@ -288,7 +288,24 @@ test('muted completion stays visible and stops all countdown work after staggere
   expect(screen.getAllByText('Time’s up')).toHaveLength(2)
   expect(vi.getTimerCount()).toBe(idle)
   expect(stopSound()).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull() // a muted completion has no off-route alert
   expect(audio.created).not.toHaveBeenCalled()
+})
+
+test('an off-route chime completion is announced as an alert with its Stop control, and the alert leaves when stopped', () => {
+  mockAudio()
+  render(app())
+  sound(BROIL)
+  press(BROIL, 'Start')
+  navigate('Away')
+  expect(screen.getByText('away')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull() // still running: nothing to announce yet
+  advance(120_000)
+  const alert = screen.getByRole('alert')
+  expect(within(alert).getByText('Cook timer finished')).toBeTruthy()
+  expect(screen.getByText('away')).toBeTruthy() // announced while the cook is still off route
+  fireEvent.click(within(alert).getByRole('button', { name: 'Stop sound' }))
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 test.each([true, false])('a chime survives navigation and saves (return before expiry = %s)', (early) => {

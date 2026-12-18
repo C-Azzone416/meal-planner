@@ -44,7 +44,7 @@ export function CookTimers({ children }: { children: ReactNode }) {
 
   return <Context.Provider value={clock}>
     {children}
-    {sounding && <div className="cook-alert">
+    {sounding && <div className="cook-alert" role="alert">
       <strong>Cook timer finished</strong>
       <button className="button button--dark" type="button" onClick={clock.stopSound}>Stop sound</button>
     </div>}
