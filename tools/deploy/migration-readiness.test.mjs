@@ -76,7 +76,8 @@ test('golden baseline is the reviewed composite: 6-file inventory, seven-relatio
  assert.doesNotMatch(sql008,/draft_|framebriar|public\./)
  assert.deepEqual([...new Set(sql008.match(/meal_planner\.[a-z_]+/g))].sort(),['meal_planner.recipes','meal_planner.schema_migrations'])
  const grants=fs.readFileSync('tools/deploy/draft-runtime-grants.sql','utf8').replace(/--.*$/gm,'')
- assert.doesNotMatch(grants,/meal_planner|recipe|framebriar/)
+ assert.doesNotMatch(grants,/meal_planner|framebriar|\bpublic\.(?!draft_)/) // object names only: approved_recipe_id is a draft_reviews column
+ assert.deepEqual([...new Set(grants.match(/\bpublic\.[a-z_]+/g))].sort(),[...draftRuntimeRelations].sort())
  for(const rel of [...baseline.components.recipes.relations,...baseline.components.feedback.relations])assert.ok(!draftRuntimeRelations.includes(rel.name))
 })
 
