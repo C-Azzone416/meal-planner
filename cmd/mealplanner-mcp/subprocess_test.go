@@ -17,12 +17,18 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/C-Azzone416/meal-planner/internal/onenote/pdfimport"
 )
 
 // binPath is the built mealplanner-mcp binary, shared by the subprocess tests.
 var binPath, stallBinPath string
 
 func TestMain(m *testing.M) {
+	// The PDF extraction worker re-executes the running binary, which here is the test binary.
+	if len(os.Args) == 2 && os.Args[1] == pdfimport.WorkerArg {
+		os.Exit(pdfimport.RunWorker(os.Stdin, os.Stdout, os.Stderr))
+	}
 	dir, err := os.MkdirTemp("", "mealplanner-mcp-bin")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
