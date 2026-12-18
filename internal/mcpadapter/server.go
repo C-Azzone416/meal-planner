@@ -40,6 +40,8 @@ type config struct {
 	source string
 	logger *slog.Logger
 	sender localclient.Sender
+	// onenotemock is the SYNTHETIC in-process mock reader; see onenotemock.go.
+	onenotemock OneNoteMock
 }
 
 // Option configures New.
