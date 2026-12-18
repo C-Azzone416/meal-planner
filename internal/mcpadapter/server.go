@@ -45,6 +45,10 @@ type config struct {
 	logger *slog.Logger
 	sender localclient.Sender
 	prod   prodsender.Sender
+	// onenotemock is the SYNTHETIC in-process mock reader; see onenotemock.go.
+	onenotemock OneNoteMock
+	// onenotepdf is the bound PDF source-text importer; see onenotepdf.go.
+	onenotepdf OneNotePDF
 }
 
 // Option configures New.
