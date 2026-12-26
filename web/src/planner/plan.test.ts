@@ -1,14 +1,27 @@
-import { describe, expect, test } from 'vitest'
-import { fillOrder, fillWeek, mulberry32, proposeSurprise, shuffle } from './plan'
+import { describe, expect, test, vi } from 'vitest'
+import { dayWithRecipe, fillOrder, fillWeek, mulberry32, proposeSurprise, seedFrom, shuffle } from './plan'
 import { reducer } from './reducer'
 import { createSeedState } from './seed'
-import { cleanSeed, emptyWeek, plannedDays, recipeOn, run } from './testing'
+import { cleanSeed, emptyWeek, plannedDays, recipeOn, run, sequence } from './testing'
 import type { Night, PlannerState } from './types'
 
 const rng = () => mulberry32(42)
 
 function withNight(state: PlannerState, night: Night): PlannerState {
   return { ...state, plan: { ...state.plan, nights: state.plan.nights.map((n) => (n.day === night.day ? night : n)) } }
+}
+
+function proposedRecipe(state: PlannerState) {
+  const recipe = state.recipes.find((r) => r.id === state.proposal?.recipeId)
+  if (!recipe) throw new Error('Expected a proposal for a saved recipe')
+  return recipe
+}
+
+function expectDistinctDinners(state: PlannerState, count: number) {
+  const ids = plannedDays(state).map((day) => recipeOn(state, day))
+  expect(ids).toHaveLength(count)
+  expect(new Set(ids).size).toBe(count)
+  expect(state.recipes.map((recipe) => recipe.id)).toEqual(expect.arrayContaining(ids))
 }
 
 describe('seed', () => {
@@ -33,8 +46,7 @@ describe('fillWeek (Plan my week = fill only)', () => {
   test('empty week plans Mon, Wed, Thu with distinct recipes', () => {
     const next = fillWeek(emptyWeek(), rng())
     expect(plannedDays(next)).toEqual([1, 3, 4])
-    const ids = [1, 3, 4].map((d) => recipeOn(next, d as 1))
-    expect(new Set(ids).size).toBe(3)
+    expectDistinctDinners(next, 3)
     expect(next.undo?.message).toBe('Planned Monday, Wednesday and Thursday')
     expect(next.plan.revision).toBe(1)
   })
@@ -53,7 +65,7 @@ describe('fillWeek (Plan my week = fill only)', () => {
     const next = fillWeek(state, rng())
     expect(plannedDays(next)).toEqual([1, 2, 3])
     expect(next.plan.nights[2]).toEqual(state.plan.nights[2])
-    expect(new Set([1, 2, 3].map((d) => recipeOn(next, d as 1))).size).toBe(3)
+    expectDistinctDinners(next, 3)
   })
 
   test('full week changes nothing and says so', () => {
@@ -79,10 +91,20 @@ describe('fillWeek (Plan my week = fill only)', () => {
     let state = emptyWeek()
     state = withNight(state, { day: 3, status: 'planned', recipeId: 'pork-kimchi-fried-rice', servings: 4, pinned: false })
     for (let seed = 0; seed < 25; seed += 1) {
-      const next = fillWeek(state, mulberry32(seed))
-      const ids = plannedDays(next).map((d) => recipeOn(next, d))
-      expect(new Set(ids).size).toBe(ids.length)
+      expectDistinctDinners(fillWeek(state, mulberry32(seed)), 3)
     }
+  })
+
+  test('when every recipe is in use it leaves open nights and undo alone', () => {
+    const base = emptyWeek()
+    const [recipe] = base.recipes
+    const state = run({ ...base, recipes: [recipe] }, { type: 'plan/assign', day: 0, recipeId: recipe.id })
+    const draw = vi.fn(rng())
+    const next = fillWeek(state, draw)
+    expect(draw).not.toHaveBeenCalled()
+    expect(next.plan).toBe(state.plan)
+    expect(next.undo).toBe(state.undo)
+    expect(next.status).toMatchObject({ kind: 'warning', text: 'Every saved recipe is already in your week, so there is nothing new to plan.' })
   })
 
   test('with too few saved recipes it fills what it can and says so', () => {
@@ -123,8 +145,13 @@ describe('fillWeek (Plan my week = fill only)', () => {
   })
 })
 
-describe('shuffle', () => {
-  test('is a permutation and does not mutate its input', () => {
+describe('random draws', () => {
+  test('a single draw gives an unsigned seed across the full 32-bit range', () => {
+    const draw = sequence([0, 0.5, 1 - Number.EPSILON])
+    expect([seedFrom(draw), seedFrom(draw), seedFrom(draw)]).toEqual([0, 0x80000000, 0xffffffff])
+  })
+
+  test('shuffle is a permutation and does not mutate its input', () => {
     const input = [1, 2, 3, 4, 5]
     const out = shuffle(input, mulberry32(3))
     expect([...out].sort()).toEqual(input)
@@ -138,16 +165,17 @@ describe('Surprise me (replace one selected night)', () => {
     const proposed = proposeSurprise(state, 4, rng())
     expect(proposed.plan).toBe(state.plan)
     expect(proposed.proposal?.day).toBe(4)
-    const recipeId = proposed.proposal?.recipeId as string
-    const inWeek = [1, 3, 4].map((d) => recipeOn(state, d as 1))
+    const { id: recipeId, defaultServings, title } = proposedRecipe(proposed)
+    const inWeek = plannedDays(state).map((day) => recipeOn(state, day))
     expect(inWeek).not.toContain(recipeId)
 
     const kept = reducer(proposed, { type: 'plan/keep' })
     expect(recipeOn(kept, 4)).toBe(recipeId)
-    expect(kept.plan.nights[4].servings).toBe(kept.recipes.find((r) => r.id === recipeId)?.defaultServings)
+    expect(kept.plan.nights[4].servings).toBe(defaultServings)
     expect(kept.proposal).toBeNull()
-    const title = kept.recipes.find((r) => r.id === recipeId)?.title
+    expect(kept.status).toBeNull()
     expect(kept.undo?.message).toBe(`Swapped Thursday to ${title}`)
+    expect(kept.undo?.progress).toBe(state.progress)
 
     const undone = reducer(kept, { type: 'undo' })
     expect(recipeOn(undone, 4)).toBe('salmon-lemon-herb-orzo')
@@ -187,17 +215,51 @@ describe('Surprise me (replace one selected night)', () => {
     const seen: string[] = []
     for (let i = 0; i < 5; i += 1) {
       state = proposeSurprise(state, 4, mulberry32(i))
-      seen.push(state.proposal?.recipeId as string)
+      seen.push(proposedRecipe(state).id)
     }
     expect(new Set(seen).size).toBe(5)
     state = proposeSurprise(state, 4, mulberry32(9)) // exhausted: restarts, but not the one on screen
-    expect(state.proposal?.recipeId).not.toBe(seen[4])
+    expect(proposedRecipe(state).id).not.toBe(seen[4])
+  })
+
+  test('uses the last untried recipe before resetting and starts fresh on another day', () => {
+    const base = emptyWeek()
+    const [a, used, b, c] = base.recipes
+    const state = run({ ...base, recipes: [a, used, b, c] }, { type: 'plan/assign', day: 1, recipeId: used.id })
+    const draw = vi.fn(sequence([0.99, 0, 0.99, 0.5]))
+    const first = proposeSurprise(state, 0, draw)
+    const second = proposeSurprise(first, 0, draw)
+    const last = proposeSurprise(second, 0, draw)
+    const reset = proposeSurprise(last, 0, draw)
+    expect(last.proposal).toEqual({ day: 0, recipeId: b.id, tried: [c.id, a.id, b.id] })
+    expect(reset.proposal).toEqual({ day: 0, recipeId: c.id, tried: [b.id, c.id] })
+    expect(reset.plan).toBe(state.plan)
+    expect(reset.undo).toBe(state.undo)
+    expect(draw).toHaveBeenCalledTimes(4)
+
+    const other = proposeSurprise(last, 2, () => 0.5)
+    expect(other.proposal).toEqual({ day: 2, recipeId: b.id, tried: [b.id] })
+  })
+
+  test('with only the displayed recipe left it warns without drawing or clearing the suggestion', () => {
+    const base = emptyWeek()
+    const recipe = { ...base.recipes[0], defaultServings: 7 }
+    const draw = vi.fn(rng())
+    const first = proposeSurprise({ ...base, recipes: [recipe] }, 0, draw)
+    expect(first.proposal).toEqual({ day: 0, recipeId: recipe.id, tried: [recipe.id] })
+    const next = proposeSurprise(first, 0, draw)
+    expect(draw).toHaveBeenCalledTimes(1)
+    expect(next.proposal).toBe(first.proposal)
+    expect(next.status).toEqual({ seq: first.seq + 1, kind: 'warning', text: 'There are no other saved recipes to try.' })
+    expect(run(next, { type: 'plan/keep' }).plan.nights[0].servings).toBe(7)
   })
 
   test('says so when no other recipe exists', () => {
     const base = createSeedState()
     const state = { ...base, recipes: base.recipes.filter((r) => ['gochujang-chicken', 'bean-sweet-potato-chili', 'salmon-lemon-herb-orzo'].includes(r.id)) }
-    const next = proposeSurprise(state, 4, rng())
+    const draw = vi.fn(rng())
+    const next = proposeSurprise(state, 4, draw)
+    expect(draw).not.toHaveBeenCalled()
     expect(next.proposal).toBeNull()
     expect(next.status?.text).toBe('There are no other saved recipes to try.')
   })
@@ -205,6 +267,20 @@ describe('Surprise me (replace one selected night)', () => {
   test('any other plan change drops a pending proposal', () => {
     const proposed = proposeSurprise(createSeedState(), 4, rng())
     expect(reducer(proposed, { type: 'plan/pin', day: 1 }).proposal).toBeNull()
+  })
+
+  test('only Keep clears the pending suggestion when its recipe is missing', () => {
+    const proposed = proposeSurprise(emptyWeek(), 0, rng())
+    const recipe = proposedRecipe(proposed)
+    const state = { ...proposed, recipes: [] }
+    const assigned = run(state, { type: 'plan/assign', day: 0, recipeId: recipe.id })
+    expect(assigned.plan).toBe(state.plan)
+    expect(assigned.proposal).toBe(state.proposal)
+    expect(assigned.status).toMatchObject({ kind: 'warning', text: 'That recipe could not be found.' })
+    const kept = run(state, { type: 'plan/keep' })
+    expect(kept.plan).toBe(state.plan)
+    expect(kept.proposal).toBeNull()
+    expect(kept.status).toMatchObject({ kind: 'warning', text: 'That suggestion is no longer available.' })
   })
 
   test('Keep it refuses if the night was pinned meanwhile (state-level guard)', () => {
@@ -278,6 +354,10 @@ describe('moving, skipping, pinning, servings', () => {
     const state = createSeedState()
     const placed = run(state, { type: 'plan/assign', day: 2, recipeId: 'tortilla-soup', servings: 6 })
     expect(placed.plan.nights[2]).toMatchObject({ status: 'planned', recipeId: 'tortilla-soup', servings: 6 })
+    const swapped = run(state, { type: 'plan/assign', day: 1, recipeId: 'tortilla-soup', servings: 0 })
+    expect(swapped.plan.nights[1]).toMatchObject({ recipeId: 'tortilla-soup', servings: 1 })
+    expect(swapped.status).toMatchObject({ kind: 'success', text: 'Swapped Monday to Slow-cooker chicken tortilla soup' })
+    expect(swapped.undo?.message).toBe(swapped.status?.text)
     expect(run(run(state, { type: 'plan/pin', day: 1 }), { type: 'plan/assign', day: 1, recipeId: 'tortilla-soup' }).status?.kind).toBe('warning')
     expect(run(run(state, { type: 'plan/skip', day: 2 }), { type: 'plan/assign', day: 2, recipeId: 'tortilla-soup' }).status?.kind).toBe('warning')
     expect(run(state, { type: 'plan/assign', day: 2, recipeId: 'nope' }).plan).toBe(state.plan)
@@ -352,32 +432,41 @@ describe('a recipe is on at most one night per week', () => {
     expect(next.status).toMatchObject({ kind: 'warning', text: 'Sheet-pan gochujang chicken & broccoli is already on Monday' })
   })
 
-  test('assigning the recipe a night already has is a quiet no-op', () => {
-    const state = createSeedState()
-    const next = run(state, { type: 'plan/assign', day: 1, recipeId: 'gochujang-chicken' })
-    expect(next).toBe(state)
+  test('reassigning Sunday’s dinner is a no-op on Sunday and a duplicate on another day', () => {
+    const recipeId = 'gochujang-chicken'
+    const state = run(cleanSeed(), { type: 'plan/move', from: 1, to: 0 }, { type: 'plan/propose', day: 2, seed: 5 })
+    expect(dayWithRecipe(state, recipeId, 0)).toBeUndefined()
+    expect(dayWithRecipe(state, recipeId, 2)).toBe(0)
+    expect(run(state, { type: 'plan/assign', day: 0, recipeId, servings: 9 })).toBe(state)
+    const next = run(state, { type: 'plan/assign', day: 2, recipeId })
+    expect(next.plan).toBe(state.plan)
+    expect(next.proposal).toBe(state.proposal)
+    expect(next.undo).toBe(state.undo)
+    expect(next.status).toMatchObject({ kind: 'warning', text: 'Sheet-pan gochujang chicken & broccoli is already on Sunday' })
   })
 
   test('keepProposal refuses (and clears the proposal) if the recipe has since been planned elsewhere', () => {
     const proposed = proposeSurprise(createSeedState(), 2, rng())
-    const recipeId = proposed.proposal?.recipeId as string
-    const title = proposed.recipes.find((r) => r.id === recipeId)?.title
+    const { id: recipeId, title } = proposedRecipe(proposed)
     // Another night takes that recipe before "Keep it".
-    const raced = withNight(proposed, { day: 5, status: 'planned', recipeId, servings: 4, pinned: false })
+    const raced = withNight(proposed, { day: 0, status: 'planned', recipeId, servings: 4, pinned: false })
     const next = reducer(raced, { type: 'plan/keep' })
     expect(next.plan).toBe(raced.plan)
     expect(next.proposal).toBeNull()
-    expect(next.status?.text).toBe(`${title} is already on Friday`)
+    expect(next.status).toMatchObject({ kind: 'warning', text: `${title} is already on Sunday` })
   })
 
   test('fill and surprise never pick a recipe already in the week', () => {
+    const state = cleanSeed()
+    const open = run(state, { type: 'plan/open', day: 3 })
+    const used = plannedDays(state).map((day) => recipeOn(state, day))
+    const available = state.recipes.filter((recipe) => !used.includes(recipe.id))
     for (let seed = 0; seed < 60; seed += 1) {
-      const filled = fillWeek(run(createSeedState(), { type: 'plan/open', day: 3 }), mulberry32(seed))
-      const ids = plannedDays(filled).map((d) => recipeOn(filled, d))
-      expect(new Set(ids).size).toBe(ids.length)
+      expectDistinctDinners(fillWeek(open, mulberry32(seed)), 3)
 
-      const proposed = proposeSurprise(createSeedState(), 2, mulberry32(seed))
-      expect(['gochujang-chicken', 'bean-sweet-potato-chili', 'salmon-lemon-herb-orzo']).not.toContain(proposed.proposal?.recipeId)
+      const proposed = proposeSurprise(state, 2, mulberry32(seed))
+      const expected = available[Math.floor(mulberry32(seed)() * available.length)]
+      expect(proposed.proposal).toEqual({ day: 2, recipeId: expected.id, tried: [expected.id] })
     }
   })
 })
@@ -393,10 +482,20 @@ describe('fillOrder', () => {
   test('a different prep day moves to the end instead', () => {
     expect(fillOrder(emptyWeek().plan, 2)).toEqual([1, 3, 4, 0, 5, 6, 2])
   })
-  test('fillWeek follows it', () => {
-    let state = emptyWeek()
-    for (const day of [1, 3, 4] as const) state = withNight(state, { day, status: 'skipped', pinned: false })
-    expect(plannedDays(fillWeek(state, rng()))).toEqual(fillOrder(state.plan, 0).slice(0, 3).sort((a, b) => a - b))
+  test('fillWeek assigns shuffled recipes in fill order and names the days in calendar order', () => {
+    const base = emptyWeek()
+    const recipes = base.recipes.slice(0, 4)
+    const [a, b, c, d] = recipes
+    const state = run({ ...base, recipes }, { type: 'rules/set', patch: { targetDinners: 4, prepDay: 2 } })
+    // Keep d in place, then swap c with b and c with a.
+    const draw = vi.fn(sequence([0.99, 0.5, 0]))
+    const next = fillWeek(state, draw)
+    const ids = ([1, 3, 4, 0] as const).map((day) => recipeOn(next, day))
+    expect(ids).toEqual([c.id, a.id, b.id, d.id])
+    expect(draw).toHaveBeenCalledTimes(state.recipes.length - 1)
+    expect(next.undo?.message).toBe('Planned Sunday, Monday, Wednesday and Thursday')
+    expect(next.undo?.plan).toBe(state.plan)
+    expect(plannedDays(state)).toEqual([])
   })
 })
 
