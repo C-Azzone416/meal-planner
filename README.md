@@ -40,12 +40,16 @@ Independent review and renewed #25 acceptance in Codex CLI and Claude Code are p
 
 ## Current boundaries
 
-The current UI supports hosted manual recipe add/edit after database setup, plus separately labeled browser-local recipes and meal planning with shopping, prep and cooking views. Browser clearing or device loss can lose that data; it does not sync between browsers. Failed saves show an unsaved warning and a retry action. Legacy browser data without an account owner is preserved separately and is not automatically imported into an authenticated account. In particular, the repository does not yet include:
+The current UI supports hosted manual recipe add/edit after database setup, plus separately labeled browser-local recipes and meal planning with shopping, prep and cooking views. Browser clearing or device loss can lose browser-local data; it does not sync between browsers. Failed saves show an unsaved warning and a retry action. Legacy browser data without an account owner is preserved separately and is not automatically imported into an authenticated account.
 
-- hosted planning, feedback or MCP draft operations;
+The repository also contains gated candidate implementations for [feedback](docs/runbooks/framebriar.md), [hosted draft consent and review](docs/draft-review-preview.md), and [fixture-only recipe extraction](docs/recipe-extract-mock-seam.md). Feedback defaults off, the draft consent/review workflow is source-disabled, and extraction requires an explicitly configured protected Preview candidate and the exact synthetic fixture. Ordinary builds do not enable extraction or live provider calls. Source presence does not establish deployment or runtime acceptance; the existing migration, configuration, review and owner gates still apply.
+
+The repository does not yet provide:
+
+- hosted, synchronized meal planning;
 - automatic migration execution or real-user seed data;
 - generated application clients;
-- importing or modifying source recipes.
+- live provider-based recipe extraction or write-back to original recipe sources.
 
 Provider project creation is an organizational setup step. Hosted deployment of the skeleton is governed by the [CI/CD plan](docs/ci-cd-plan.md); manual recipe persistence is gated by the separate database runbook.
 
