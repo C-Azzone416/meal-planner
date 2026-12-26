@@ -95,6 +95,12 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PRIVATE_DEPENDENCY" == false || "$PRIVATE_DEPENDENCY" == true ]] || { echo '::error::Unknown Preview dependencies are blocked. No direct install/build fallback is permitted.'; exit 1; }
+          # Public dependency selection does not establish target database readiness.
+          # Keep the owner hold before any Vercel pull, build, deploy or alias call.
+          if [[ "$PRIVATE_DEPENDENCY" == false ]]; then
+            echo '::error::Public Preview is paused: target-specific database readiness and owner approval remain unverified. No Vercel pull, build, deploy or alias is permitted.'
+            exit 1
+          fi
 
   private-proof:
     name: Deploy / verify protected Preview
