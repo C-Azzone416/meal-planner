@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/masra91/framebriar",
+  "commit": "47e2f8e222804dc1d4c2d4d9b19cb1cdafde1cc4",
+  "commitDate": "2026-12-14",
+  "license": "MIT",
+  "files": {
+    "LICENSE": {
+      "gitBlob": "b2a12bf9fb6ae2726dea643edf7227c9ae953db2",
+      "sha256": "2ef7ca69fa9d6aefc4ec1082da8a2861f5cca578b8ac63f74a7f69592208feaf"
+    },
+    "adapters/browser/durable-feedback.mjs": {
+      "gitBlob": "e69625bde638a96dede2df104d4d4d426bc7b337",
+      "sha256": "02923c60bd9ab8ad2d337ad3228422a5b044426f711eebd3792ae2574b25f9f3"
+    },
+    "adapters/browser/local-export.mjs": {
+      "gitBlob": "38433d547167d3976088ce6d45dc96676d89955c",
+      "sha256": "160d47684a8e9051664e118b6eb9c04d8990c22e43eb3edd511c1ecba8b9d9f8"
+    },
+    "adapters/browser/migration.mjs": {
+      "gitBlob": "5d91d76af8ce17384b3bd4e5e67b4fe3252e2f28",
+      "sha256": "9bff25bd6df13e599a35738cfb001bb67a11facc5eb68385f33c1a7090c408ee"
+    },
+    "adapters/browser/queue.mjs": {
+      "gitBlob": "d9f2d2b31db1438058a223e16a6b45c2a12be874",
+      "sha256": "84fa4a1be6be45140eb179f3092fde249be406f943bf7a9672eb3c21a843308d"
+    },
+    "adapters/browser/storage.mjs": {
+      "gitBlob": "0c6a7bbe4c9b714133894ae714beed512ba78a5f",
+      "sha256": "a6f129a90f280f5d844f1753f20469cda91facdba272827a1f9be8632e8149e7"
+    },
+    "adapters/browser/submit-feedback.mjs": {
+      "gitBlob": "fc0cb9b8e76ca983acd09d1b45656a6b40d5e22f",
+      "sha256": "d24b4e1e530da5ec24e22a087ba819c11a544a24aae266d76499b9d5c4003d29"
+    },
+    "src/protocol.mjs": {
+      "gitBlob": "2dc366cdc93823d655349f2d5b4692712ee66c08",
+      "sha256": "1d9e434d4b5352fd002c4f2e0b75c120ed16a56f88cbe780c9d29ccec795f2ab"
+    }
+  }
+}
