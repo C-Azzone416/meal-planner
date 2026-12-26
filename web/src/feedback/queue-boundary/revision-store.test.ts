@@ -115,3 +115,21 @@ test('final validation failure prevents starting a request', async () => {
   await expect(store.initiate(revision, yes, (_rows, _done, fail) => fail(new Error('replaced')), async () => { started = true })).rejects.toThrow()
   expect(started).toBe(false)
 })
+
+test('cooperating mutation cannot pass final validation before initiation', async () => {
+  const store = createRevisionStore({ ref, indexedDB: new IDBFactory(), lock: locks() })
+  const revision = await store.capture()
+  await store.guarded(revision, yes, 'readwrite', write('original'))
+  const order: string[] = []
+  const attempt = store.initiate(revision, yes, (rows, done) => {
+    const request = rows.get('original')
+    request.onsuccess = () => { order.push('validated'); done() }
+  }, async () => { order.push('started') })
+  const mutation = store.guarded(revision, yes, 'readwrite', (rows, done) => {
+    order.push('mutated')
+    rows.delete('original')
+    done()
+  })
+  await Promise.all([attempt, mutation])
+  expect(order).toEqual(['validated', 'started', 'mutated'])
+})
