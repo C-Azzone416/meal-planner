@@ -72,3 +72,24 @@ test('independent instances cannot retire or grant one another', () => {
   expect(captured.canWriteOrSend()).toBe(false)
   expect(second.capture()).toBeNull()
 })
+
+test('a getter that retires its ticket cannot restore old authority', () => {
+  const fence = createAuthorityFence()
+  const finish = fence.beginRefresh()
+  const identity = { ...a, get scope() { fence.retire(); return a.scope } }
+  expect(finish(identity)).toBe(false)
+  expect(fence.capture()).toBeNull()
+})
+
+test('failed tickets and late null cannot displace a fresh grant', () => {
+  const fence = createAuthorityFence()
+  const failed = fence.beginRefresh()
+  expect(failed(null)).toBe(false)
+  expect(failed(a)).toBe(false)
+  const late = fence.beginRefresh()
+  fence.beginRefresh()(b)
+  const current = fence.capture()!
+  expect(late(null)).toBe(false)
+  expect(current.canWriteOrSend()).toBe(true)
+  expect(Object.isFrozen(current)).toBe(true)
+})

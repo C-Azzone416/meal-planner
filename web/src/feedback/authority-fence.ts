@@ -28,12 +28,14 @@ export function createAuthorityFence() {
       return (identity: VerifiedIdentity | null) => {
         if (consumed || ticket !== epoch) return false
         consumed = true
+        if (!identity) return false
+        const { scope, enrollmentRef, connected } = identity
         if (
-          !identity || typeof identity.scope !== 'string' || !identity.scope ||
-          typeof identity.enrollmentRef !== 'string' || !identity.enrollmentRef ||
-          typeof identity.connected !== 'boolean'
+          typeof scope !== 'string' || !scope ||
+          typeof enrollmentRef !== 'string' || !enrollmentRef ||
+          typeof connected !== 'boolean' || ticket !== epoch
         ) return false
-        current = { ...identity }
+        current = { scope, enrollmentRef, connected }
         return true
       }
     },
@@ -41,7 +43,7 @@ export function createAuthorityFence() {
       if (!current) return null
       const identity = current
       const capturedEpoch = epoch
-      return {
+      return Object.freeze({
         scope: identity.scope,
         enrollmentRef: identity.enrollmentRef,
         // Verified inactive ownership can support a later explicit erase; it
@@ -49,7 +51,7 @@ export function createAuthorityFence() {
         owns: () => epoch === capturedEpoch && current === identity,
         canWriteOrSend: () =>
           epoch === capturedEpoch && current === identity && identity.connected,
-      }
+      })
     },
   }
 }
