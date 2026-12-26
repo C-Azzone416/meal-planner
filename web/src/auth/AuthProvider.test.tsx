@@ -8,7 +8,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
-import { StrictMode, type ReactNode } from 'react'
+import { StrictMode, useEffect, type ReactNode } from 'react'
 import { draftReviewClient } from '../drafts/api'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthProvider'
@@ -122,7 +122,11 @@ test.each([
     sendPasswordResetCode: vi.fn(), setPassword: vi.fn(), signOut: vi.fn().mockResolvedValue(undefined),
   }
   let auth!: ReturnType<typeof useAuth>
-  function Capture() { auth = useAuth(); return <p>{auth.status}:{auth.user?.id}</p> }
+  function Capture() {
+    const current = useAuth()
+    useEffect(() => { auth = current }, [current])
+    return <p>{current.status}:{current.user?.id}</p>
+  }
   const factory = async () => service
   render(<AuthProvider serviceFactory={factory}><Capture /></AuthProvider>)
   await screen.findByText('signed-in:a')
@@ -155,7 +159,11 @@ test('late access token after unmount returns null without ending a session', as
     signInWithPassword: vi.fn(), sendPasswordResetCode: vi.fn(), setPassword: vi.fn(), signOut: vi.fn(),
   }
   let auth!: ReturnType<typeof useAuth>
-  function Capture() { auth = useAuth(); return <p>{auth.status}:{auth.user?.id}</p> }
+  function Capture() {
+    const current = useAuth()
+    useEffect(() => { auth = current }, [current])
+    return <p>{current.status}:{current.user?.id}</p>
+  }
   const factory = async () => service
   const view = render(<AuthProvider serviceFactory={factory}><Capture /></AuthProvider>)
   await screen.findByText('signed-in:a')
@@ -175,7 +183,11 @@ test('StrictMode initial session can read a current token', async () => {
     sendPasswordResetCode: vi.fn(), setPassword: vi.fn(), signOut: vi.fn(),
   }
   let auth!: ReturnType<typeof useAuth>
-  function Capture() { auth = useAuth(); return <p>{auth.status}:{auth.user?.id}</p> }
+  function Capture() {
+    const current = useAuth()
+    useEffect(() => { auth = current }, [current])
+    return <p>{current.status}:{current.user?.id}</p>
+  }
   const factory = async () => service
   render(<StrictMode><AuthProvider serviceFactory={factory}><Capture /></AuthProvider></StrictMode>)
   await screen.findByText('signed-in:a')
