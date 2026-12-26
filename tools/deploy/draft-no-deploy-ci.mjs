@@ -15,7 +15,7 @@ export function inspectDraftNoDeployWorkflow(raw){
  const preview=raw.split('\n  preview:\n')[1]?.split('\n  required:\n')[0];assert.ok(preview)
  const conditional=preview.match(/^    if: >-\n((?:^      .*\n?)+)/m);assert.ok(conditional)
  const expression=conditional[1].trim().split(/\s+/).join(' ')
- assert.equal(expression,"${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.affected.result == 'success' && needs.affected.outputs.hosted_preview == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
+ assert.equal(expression,"${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && needs.affected.result == 'success' && needs.secrets.result == 'success' && needs.hygiene.result == 'success' && needs.affected.outputs.hosted_preview == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
  assert.match(preview,/uses: \.\/\.github\/workflows\/preview\.yml/);assert.match(preview,/secrets: inherit/)
  assert.equal((raw.match(/uses: \.\/\.github\/workflows\/preview\.yml/g)||[]).length,1)
  assert.doesNotMatch(raw,/secrets\.VERCEL_TOKEN/)
