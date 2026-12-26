@@ -1,8 +1,17 @@
-# Preview readiness adapter: activation checklist
+# Historical Preview readiness candidate: activation held
 
 This candidate implements a clean postbuild runtime/catalog gate. It does not
 create database roles, apply migrations, set credentials or enable a live app.
 Those steps require owner confirmation. Production is unsupported.
+
+**Current standing policy:** real `FRAMEBRIAR_CREDENTIAL_KEYS` values belong only
+in Production Sensitive runtime configuration, created and pasted privately by
+Caroline or Bagel. Preview feedback stays off. This candidate assumes enabled
+Preview feedback (`feedback: true`) and therefore cannot be activated as written.
+The configuration below records its source/test contract, not current setup
+instructions. Do not provision its secrets, change a pin, run an inspection or
+deploy from this checklist. A separately reviewed compatible readiness design
+and Bagel's target-specific records are still required; no existing gate is waived.
 
 ## Protected configuration
 
@@ -29,25 +38,18 @@ privileges against the disposable-database baseline, including absence of table
 access and role memberships. PostgreSQL's default PUBLIC TEMPORARY and public
 schema USAGE are recorded in that baseline, not misrepresented as absent.
 
-## Runtime setup, separately approved
+## Superseded runtime assumptions
 
-Apply the exact reviewed feedback migration with a migration owner. Provision a
-separate feedback runtime role with USAGE on public and SELECT/INSERT/UPDATE on
-`public.framebriar_enrollments` only, no ownership or grant options. Do not reuse
-`meal_recipes_runtime`. Vercel Preview receives `FRAMEBRIAR_DATABASE_URL` and an
-independent 32-byte encryption key ring in `FRAMEBRIAR_CREDENTIAL_KEYS` as Secret
-type. These never enter the build or inspection artifacts.
-
-The enabled Preview configuration must match the fixed exact app/origin/capture
-settings. Secret pulls must contain only Vercel's `[SENSITIVE]` placeholders.
-Legacy runtime `FRAMEBRIAR_BUILD_SHA` is rejected; provenance belongs to the exact
-build. Draft ingestion remains disabled and its runtime settings absent.
-Invitations and synthetic live receipt checks remain separate steps.
+The original candidate required a separate feedback role and an enabled Preview
+runtime. Its instruction to put an encryption key in Preview is superseded and
+must not be followed. Keep feedback and draft ingestion disabled. Any future
+readiness revision must preserve exact source/project identity, least-privilege
+roles, names-only placeholder checks and immutable build provenance without
+introducing a real Preview credential key. See the [current setup runbook](framebriar.md).
 
 Placeholder checks confirm configured secret names/type only; they do not prove
 the hidden connection uses the inspected branch/role or that the key is valid.
-Before operational acceptance, observe the authenticated app’s actual connection
-metadata and a complete receipt.
+These checks are not operational acceptance or authority to obtain a real receipt.
 
 ## Implemented boundaries
 
@@ -75,8 +77,8 @@ observations rather than extending or bypassing the expiry.
 
 ## Baseline provenance and limits
 
-`readiness-baseline-pg18.json` was generated from the exact reviewed three
-migration files in `readiness-migration-hashes.json`, using a disposable
+`readiness-baseline-pg18.json` was generated from the exact reviewed
+migration inventory in `readiness-migration-hashes.json`, using a disposable
 Unix-socket-only PostgreSQL 18 cluster and explicit intended least-privilege grants.
 Only `databaseName` and `runtimeRole` are replaced by reviewed map values before
 hashing. All remaining schema/effective-grant details must match exactly. It is
@@ -92,13 +94,15 @@ version parsing does not expand the adapter's approved baseline.
 
 ## Verification still required
 
-Independent QA then Judge for this exact integration head; normal green CI;
-explicit trusted workflow promotion/pin; confirmed endpoint mapping and least-
-privilege role setup; protected clean install/build; actual provider runtime and
-catalog inspection; live Preview sign-in and complete feedback/image receipt.
-No local fixture result is a claim that those live steps already passed.
+This historical candidate remains unactivated. A revised design compatible with
+disabled Preview feedback needs independent review, exact-head CI and the existing
+owner/provider/database gates before any operational use. Real Framebriar sending
+is checked only after an explicitly approved Production deployment, with one
+notes-only report from an existing authorized account. No local fixture result
+claims that those live steps passed.
 
-The real PostgreSQL 18 fixture passed locally. It is not exercised by ordinary
-CI because `READINESS_PG_BIN` is opt-in; synthetic contract/adapter tests do run
-in ordinary CI. Live Neon inspection and authenticated app verification remain
-activation gates.
+The PostgreSQL 18 fixture requires opt-in `READINESS_PG_BIN` and is not exercised
+by ordinary CI; synthetic contract/adapter tests run there. Any live Neon
+inspection and authenticated app verification belong to a future compatible,
+separately reviewed design and its explicit owner gates. They cannot activate
+this historical candidate.

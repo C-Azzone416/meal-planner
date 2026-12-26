@@ -8,7 +8,7 @@ Every route uses `hosted.RequireUser` with the environment's existing verified N
 
 All mutations require the configured exact Origin. Same-origin browser GETs may instead supply the exact-origin Referer plus `Sec-Fetch-Site: same-origin`. Responses are no-store. Methods, media types and bounded payloads are checked. Mutations share a durable 12-per-minute account limit across server instances. The upstream destination is compiled into the client and does not follow redirects.
 
-Independent target identities are `meal-planner-preview` and `meal-planner`. Each has separate approved origin, registration, encrypted storage and key ring. Configuration is off by default; the current deployment workflows explicitly keep both targets off. Missing setup is unavailable, never implicit enrollment.
+The source configuration distinguishes `meal-planner-preview` and `meal-planner`; synthetic fixtures exercise those boundaries. Live Preview feedback stays off. Real credential key rings belong only in Production Sensitive runtime configuration and are created/pasted privately by Caroline or Bagel, never handled by agents or supplied to CI builds. Production registration and exact allowed origins require Caroline and Bagel's Azure setup. Configuration is off by default; missing setup is unavailable, never implicit enrollment.
 
 ## Routes
 
@@ -25,7 +25,7 @@ The pinned SDK 0.4.1 prepares a v1 report. Allowed automatic context is delibera
 
 Screen codes: week, recipes, prep, shopping, drafts, cook, house-rules, other. Device class: mobile, tablet, desktop. Input class: mouse, keyboard, touch, mixed, unknown. Reports saved before a deployment retain their captured SHA; they are not relabeled with the newer server SHA.
 
-Limits are 2,000 note characters, 16 KiB JSON, 3 MiB PNG, and 3 MiB + 16 KiB + 4 KiB for the entire multipart request. PNG signature/dimensions/hash/declared size are checked. These limits are deliberately below the Vercel request envelope; the actual hosted envelope remains part of the approved rollout smoke check.
+Limits are 2,000 note characters, 16 KiB JSON, 4,000,000 bytes for the PNG, and 4,000,000 + 16 KiB + 4 KiB bytes for the entire multipart request. PNG signature/dimensions/hash/declared size are checked. These are the current browser/Go limits; the actual hosted envelope remains part of the approved rollout smoke check.
 
 Capture is opt-in per review and independently removable at build time. The preview is a simplified sanitized drawing of visible content, not a pixel-perfect screenshot. It omits controls, media, navigation/header, marked private regions, sensitive/unknown routes and uncertain/clipped/hidden nodes before rasterization. It uses viewport coordinates rather than document-scroll transforms. An unsafe/failed capture retains text-only feedback. The user must review the result before Send.
 
