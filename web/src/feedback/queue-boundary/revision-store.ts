@@ -49,10 +49,13 @@ export function createRevisionStore(options: {
     // Internal only: queue code must additionally authenticate the operation and
     // strictly validate all rows in this same transaction. Never expose to SDK.
     guarded<T>(revision: number, authorized: () => boolean, mode: IDBTransactionMode, body: Body<T>, signal?: AbortSignal) {
-      return transaction<T>(mode, (tx, done, fail) => readRevision(tx, current => {
+      const run = () => transaction<T>(mode, (tx, done, fail) => readRevision(tx, current => {
         if (current !== revision || !authorized()) return fail(stale())
         body(tx.objectStore('rows'), done, fail)
       }, fail), signal)
+      // Cooperating writes cannot replace or remove a validated row between
+      // final validation and synchronous request initiation.
+      return mode === 'readonly' ? run() : options.lock(name, run)
     },
     // The caller selects only verifiably owned rows in the transaction. Revision
     // advancement commits atomically with those deletions, including an empty set.
