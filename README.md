@@ -6,6 +6,8 @@ Meal Planner is a planned web application for reducing the effort required to co
 
 Recipe step timers keep second precision in both recipe details and cooking countdowns, including durations longer than an hour.
 
+Token reads are bound to the current sign-in lifetime; results from retired sessions are discarded without ending a replacement session.
+
 ## Product direction
 
 The initial experience is centered on:

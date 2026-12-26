@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import {
@@ -57,6 +58,17 @@ export function AuthProvider({
   const [message, setMessage] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const currentLifetime = useRef<object | null>(null)
+  const [lifetime, setLifetime] = useState<object | null>(null)
+  // Created at committed auth transitions; never updated during render.
+  const retire = useCallback(() => {
+    currentLifetime.current = null
+  }, [])
+  const begin = useCallback(() => {
+    const next = {}
+    currentLifetime.current = next
+    setLifetime(next)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -80,6 +92,7 @@ export function AuthProvider({
           return
         }
         setService(nextService)
+        if (nextUser) begin()
         setUser(nextUser)
         setStatus(nextUser ? 'signed-in' : 'signed-out')
       })
@@ -93,19 +106,22 @@ export function AuthProvider({
 
     return () => {
       active = false
+      retire()
     }
-  }, [attempt, serviceFactory])
+  }, [attempt, serviceFactory, begin, retire])
 
   const signInWithPassword = useCallback(
     async (email: string, password: string) => {
       if (!service) throw new Error('Sign-in is not configured yet.')
       setMessage(null)
       const nextUser = await service.signInWithPassword(email, password)
+      retire()
+      begin()
       setUser(nextUser)
       setNotice(null)
       setStatus('signed-in')
     },
-    [service],
+    [service, begin, retire],
   )
 
   const sendPasswordResetCode = useCallback(
@@ -122,14 +138,17 @@ export function AuthProvider({
       if (!service) throw new Error('Sign-in is not configured yet.')
       setMessage(null)
       const nextUser = await service.setPassword(email, code, password)
+      retire()
+      begin()
       setUser(nextUser)
       setNotice(null)
       setStatus('signed-in')
     },
-    [service],
+    [service, begin, retire],
   )
 
   const signOut = useCallback(async () => {
+    retire()
     window.dispatchEvent(new Event('feedback-session-ended'))
     // Hide account data immediately, including when the remote sign-out fails.
     setUser(null)
@@ -146,23 +165,34 @@ export function AuthProvider({
         )
       }
     }
-  }, [service])
+  }, [service, retire])
 
   const expireSession = useCallback(() => {
+    if (!lifetime || currentLifetime.current !== lifetime) return
+    retire()
     window.dispatchEvent(new Event('feedback-session-ended'))
     setUser(null)
     setNotice(SESSION_ENDED_NOTICE)
     setStatus((current) => (current === 'signed-in' ? 'signed-out' : current))
-  }, [])
+  }, [lifetime, retire])
 
   const getAccessToken = useCallback(
     async (expectedAccountId: string) => {
-      if (status !== 'signed-in' || user?.id !== expectedAccountId) return null
+      if (
+        !lifetime || currentLifetime.current !== lifetime ||
+        status !== 'signed-in' || user?.id !== expectedAccountId
+      ) return null
       if (!service?.getAccessToken)
         throw new Error('Recipe access is unavailable.')
-      return service.getAccessToken(expectedAccountId)
+      try {
+        const token = await service.getAccessToken(expectedAccountId)
+        return currentLifetime.current === lifetime ? token : null
+      } catch (error) {
+        if (currentLifetime.current !== lifetime) return null
+        throw error
+      }
     },
-    [service, status, user?.id],
+    [service, status, user?.id, lifetime],
   )
 
   const clearNotice = useCallback(() => setNotice(null), [])
@@ -177,7 +207,7 @@ export function AuthProvider({
         .getSession()
         .then((session) => {
           if (
-            active &&
+            active && lifetime !== null && currentLifetime.current === lifetime &&
             (!session || !session.emailVerified || session.id !== user?.id)
           )
             expireSession()
@@ -198,29 +228,36 @@ export function AuthProvider({
       window.removeEventListener('focus', check)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [expireSession, service, status, user?.id])
+  }, [expireSession, service, status, user?.id, lifetime])
 
   const getToken = useCallback(async () => {
-    if (!service || !user || status !== 'signed-in')
+    if (
+      !lifetime || currentLifetime.current !== lifetime || !service ||
+      !user || status !== 'signed-in'
+    )
       throw new Error('Sign-in required')
     try {
-      if (service.getToken) return await service.getToken(user.id)
-      if (!service.getAccessToken)
+      if (!service.getToken && !service.getAccessToken)
         throw new Error('Feedback access is unavailable.')
-      const token = await service.getAccessToken(user.id)
-      if (!token) throw new AuthSessionEstablishmentError()
-      return token
+      const token = service.getToken
+        ? await service.getToken(user.id)
+        : await service.getAccessToken!(user.id)
+      if (currentLifetime.current !== lifetime) throw new Error('Sign-in required')
+      if (!service.getToken && !token) throw new AuthSessionEstablishmentError()
+      return token as string
     } catch (error) {
-      if (error instanceof AuthSessionEstablishmentError) expireSession()
+      if (currentLifetime.current === lifetime && error instanceof AuthSessionEstablishmentError)
+        expireSession()
       throw error
     }
-  }, [expireSession, service, status, user])
+  }, [expireSession, service, status, user, lifetime])
 
   const retry = useCallback(() => {
+    retire()
     setStatus('loading')
     setMessage(null)
     setAttempt((value) => value + 1)
-  }, [])
+  }, [retire])
 
   const value = useMemo<AuthContextValue>(
     () => ({
