@@ -4,6 +4,8 @@ Meal Planner is a planned web application for reducing the effort required to co
 
 > **Preview status.** The November web release includes CI workflows, hosted health and authentication functions, a React UI preview and local command scaffolds. This source tree also contains the local draft restore candidate. The UI uses invitation-only email-and-password authentication when its provider is configured. Existing invited accounts set or recover a password with a short-lived email code. Hosted manual recipes have a reviewed migration path. The app fails closed for hosted saves until the database and runtime configuration are prepared. Week planning uses browser-local storage.
 
+Recipe step timers keep second precision in both recipe details and cooking countdowns, including durations longer than an hour.
+
 ## Product direction
 
 The initial experience is centered on:

@@ -41,11 +41,13 @@ export function formatDuration(minutes: number): string {
   return rest === 0 ? h : `${h} ${rest} min`
 }
 
-/** 540 → "9:00". */
+/** 540 → "9:00"; 3601 → "1:00:01". */
 export function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
-  return `${m}:${String(s).padStart(2, '0')}`
+  const tail = String(s).padStart(2, '0')
+  if (m < 60) return `${m}:${tail}`
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${tail}`
 }
 
 /** ['a','b','c'] → "a, b and c". */

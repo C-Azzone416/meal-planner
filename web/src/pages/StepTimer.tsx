@@ -51,12 +51,6 @@ export function CookTimers({ children }: { children: ReactNode }) {
   </Context.Provider>
 }
 
-function formatCookTimer(seconds: number): string {
-  const hours = Math.floor(seconds / 3600)
-  if (hours === 0) return formatTimer(seconds)
-  return `${hours}:${formatTimer(seconds % 3600).padStart(5, '0')}`
-}
-
 export function StepTimer({ id, seconds }: { id: string; seconds: number }) {
   if (!Number.isFinite(seconds) || seconds <= 0) return null
   return <TimerControls key={id} id={id} seconds={seconds} />
@@ -90,8 +84,8 @@ function TimerControls({ id, seconds }: { id: string; seconds: number }) {
   const status = done ? 'Time’s up' : endsAt !== null ? 'Running' : timer?.status === 'paused' ? 'Paused' : 'Ready'
 
   return (
-    <div className={`cook-timer${done ? ' cook-timer--done' : ''}`} role="group" aria-label={`Step timer ${formatCookTimer(seconds)}`}>
-      <em className="timer" data-testid="timer-display">{formatCookTimer(Math.ceil(remainingMs / 1000))}</em>
+    <div className={`cook-timer${done ? ' cook-timer--done' : ''}`} role="group" aria-label={`Step timer ${formatTimer(seconds)}`}>
+      <em className="timer" data-testid="timer-display">{formatTimer(Math.ceil(remainingMs / 1000))}</em>
       <span aria-live="polite" className="cook-timer-status">{status}</span>
       {!done && <button type="button" className={`button ${endsAt === null ? 'button--green' : 'button--paper'}`}
         onClick={() => endsAt === null ? clock.start(id, seconds) : clock.pause(id)}>
