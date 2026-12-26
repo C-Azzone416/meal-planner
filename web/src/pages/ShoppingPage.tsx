@@ -6,22 +6,28 @@ import { usePlanner } from '../planner/store'
 import { DAY_NAMES, type DeepReadonly } from '../planner/types'
 import '../styles/shopping-prep.css'
 
-function Row({ row }: { row: DeepReadonly<ShoppingRow> }) {
+function Row({ row, byMeal = false }: { row: DeepReadonly<ShoppingRow>; byMeal?: boolean }) {
   const { toggleShoppingChecked, togglePantryLow } = usePlanner()
   const id = useId()
   const amountId = useId()
+  const scopeId = useId()
+  const sharedWeekTotal = byMeal && row.source === 'recipe' && row.quantity !== null && row.meals.length > 1
+  const amountDescription = sharedWeekTotal ? `${amountId} ${scopeId}` : amountId
   const cls = `sp-row${row.checked ? ' sp-row--checked' : ''}${row.status === 'needs-more' ? ' sp-row--needs-more' : ''}`
   return (
     <div className={cls}>
       <label className="sp-check" htmlFor={id}>
-        <input id={id} type="checkbox" checked={row.checked} aria-describedby={row.amount ? amountId : undefined} onChange={() => toggleShoppingChecked(row.key)} />
+        <input id={id} type="checkbox" checked={row.checked} aria-describedby={row.amount ? amountDescription : undefined} onChange={() => toggleShoppingChecked(row.key)} />
         <span className="sp-text">
           <span className="sp-name">{row.name}</span>
           {row.mealsLabel && <span className="sp-meals">{row.mealsLabel}</span>}
           {row.note && <span className="sp-note">{row.note}</span>}
         </span>
       </label>
-      <strong className="sp-amount" id={amountId}>{row.amount}</strong>
+      <span className={sharedWeekTotal ? 'sp-amount sp-amount--shared' : 'sp-amount'}>
+        <strong id={amountId}>{row.amount}</strong>
+        {sharedWeekTotal && <span className="sp-amount-scope" id={scopeId}>total this week</span>}
+      </span>
       {row.source === 'pantry-low' && (
         <button type="button" className="sp-small-button" aria-label={`${row.name} restocked`} onClick={() => togglePantryLow(row.name)}>
           Restocked
@@ -110,7 +116,7 @@ export function ShoppingPage() {
                 <section className="sp-group sp-section" key={meal.day} aria-label={`${DAY_NAMES[meal.day]} · ${meal.title}`}>
                   <h2>{DAY_NAMES[meal.day]} · {meal.label}</h2>
                   {rows.length === 0 && <p className="sp-section-note">Nothing to buy for this dinner.</p>}
-                  {rows.map((row) => <Row key={row.key} row={row} />)}
+                  {rows.map((row) => <Row key={row.key} row={row} byMeal />)}
                 </section>
               ))}
               {shopping.unassigned.length > 0 && (
