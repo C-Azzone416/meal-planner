@@ -58,10 +58,10 @@ export function createRevisionStore(options: {
   function allowed(authorized: () => boolean, signal?: AbortSignal) {
     return !signal?.aborted && authorized() === true
   }
-  function readState(tx: IDBTransaction, use: (state: State) => void, fail: (error: Error) => void) {
+  function readState(tx: IDBTransaction, accept: (state: State) => void, fail: (error: Error) => void) {
     const request = tx.objectStore('meta').get('state')
     request.onsuccess = () => {
-      try { if (!validState(request.result)) return fail(stale()); use(request.result) }
+      try { if (!validState(request.result)) return fail(stale()); accept(request.result) }
       catch (error) { fail(error instanceof Error ? error : stale()) }
     }
   }
@@ -71,10 +71,10 @@ export function createRevisionStore(options: {
   function check(capture: Capture, authorized: () => boolean, state: State, signal?: AbortSignal) {
     return matches(capture, state) && allowed(authorized, signal)
   }
-  function getRow<T>(tx: IDBTransaction, id: string, use: (value: unknown) => T, done: (value: T) => void, fail: (error: Error) => void) {
+  function getRow<T>(tx: IDBTransaction, id: string, accept: (value: unknown) => T, done: (value: T) => void, fail: (error: Error) => void) {
     const request = tx.objectStore('rows').get(id)
     request.onsuccess = () => {
-      try { done(use(request.result)) }
+      try { done(accept(request.result)) }
       catch (error) { fail(error instanceof Error ? error : stale()) }
     }
   }
