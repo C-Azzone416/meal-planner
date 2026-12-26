@@ -19,17 +19,22 @@ export function formatQuantity(quantity: number): string {
 
 const PLURAL_UNITS = new Set(['cup', 'quart', 'can', 'head', 'bunch', 'pint', 'bag', 'jar', 'tub', 'small tub', 'clove', 'pkg', 'package', 'bulb'])
 
-function pluralizeUnit(unit: string, quantity: number): string {
-  if (quantity <= 1 || !PLURAL_UNITS.has(unit.toLowerCase())) return unit
-  if (unit.endsWith('ch') || unit.endsWith('s')) return `${unit}es`
-  return `${unit}s`
+/** Include the separator only when a quantity has a unit. */
+function unitSuffix(unit: string, quantity: number): string {
+  if (!unit) return ''
+  if (quantity <= 1 || !PLURAL_UNITS.has(unit.toLowerCase())) return ` ${unit}`
+  return unit.endsWith('ch') ? ` ${unit}es` : ` ${unit}s`
 }
 
 /** (2,'lb') → "2 lb"; (0.5,'bunch') → "½ bunch"; (3,'') → "3"; (null,'tsp') → "". */
 export function formatAmount(quantity: number | null, unit: string): string {
   if (quantity === null) return ''
-  const q = formatQuantity(quantity)
-  return unit ? `${q} ${pluralizeUnit(unit, quantity)}` : q
+  return `${formatQuantity(quantity)}${unitSuffix(unit, quantity)}`
+}
+
+/** The extra quantity needed after an item has already been checked off. */
+export function formatShortfall(quantity: number, unit: string): string {
+  return `${formatQuantity(quantity)} more${unitSuffix(unit, quantity)}`
 }
 
 /** 40 → "40 min", 360 → "6 hrs", 90 → "1 hr 30 min". */
