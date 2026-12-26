@@ -46,7 +46,19 @@ describe('key encoding is unambiguous', () => {
   })
 })
 
-describe('uniqueId reserved words', () => {
+describe('uniqueId', () => {
+  test('falls back to recipe when the title has no slug characters', () => {
+    expect(uniqueId('🍜', [])).toBe('recipe')
+  })
+
+  test('uses the first free suffix when the normalized slug is taken', () => {
+    expect(uniqueId('  Café & Tea! ', ['cafe-tea', 'cafe-tea-2', 'cafe-tea-4'])).toBe('cafe-tea-3')
+  })
+
+  test('digits in a title are part of the slug, even next to a reserved word', () => {
+    expect(uniqueId('New 2', ['new-2'])).toBe('new-2-2')
+  })
+
   test('never generates ids that collide with /recipes/new or /edit', () => {
     expect(uniqueId('New', [])).toBe('new-2')
     expect(uniqueId('new', [])).toBe('new-2')
