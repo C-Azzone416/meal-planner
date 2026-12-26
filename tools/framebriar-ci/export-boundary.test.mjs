@@ -12,12 +12,18 @@ const build=workflow.split('\n  build:\n')[1].split('\n  deploy:\n')[0]
 const deploy=workflow.split('\n  deploy:\n')[1]
 const guard=selector.split('      - name: Require known Preview dependency classification')[1].split('        run: |\n')[1].split('\n').map(line=>line.replace(/^          /,'')).join('\n')
 for(const value of ['false','true','','unknown','FALSE','false\ntrue']) {
- test(`actual Preview guard permits only known classification: ${JSON.stringify(value)}`,()=>{
+ test(`actual Preview guard rejects unknown and paused public targets: ${JSON.stringify(value)}`,()=>{
   const result=spawnSync('bash',['-c',guard],{env:{...process.env,PRIVATE_DEPENDENCY:value},encoding:'utf8'})
-  assert.equal(result.status===0,['false','true'].includes(value),result.stdout+result.stderr)
+  assert.equal(result.status===0,value==='true',result.stdout+result.stderr)
+  if(value==='false') assert.match(result.stdout,/Public Preview is paused[\s\S]*No Vercel pull, build, deploy or alias is permitted/)
   if(!['false','true'].includes(value)) assert.match(result.stdout,/No direct install\/build fallback/)
  })
 }
+test('a repository variable cannot lift the public Preview hold',()=>{
+ const result=spawnSync('bash',['-c',guard],{env:{...process.env,PRIVATE_DEPENDENCY:'false',PREVIEW_ENABLED:'true'},encoding:'utf8'})
+ assert.notEqual(result.status,0)
+ assert.match(result.stdout,/Public Preview is paused/)
+})
 test('private manifests use proof-only path while unknown manifests stop before token use',()=>{
  assert.match(selector,/ref: \$\{\{ inputs.sha \}\}/)
  assert.match(selector,/ref: \$\{\{ github.workflow_sha \}\}/)
