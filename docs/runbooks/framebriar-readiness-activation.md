@@ -101,7 +101,8 @@ is checked only after an explicitly approved Production deployment, with one
 notes-only report from an existing authorized account. No local fixture result
 claims that those live steps passed.
 
-The real PostgreSQL 18 fixture passed locally. It is not exercised by ordinary
-CI because `READINESS_PG_BIN` is opt-in; synthetic contract/adapter tests do run
-in ordinary CI. Live Neon inspection and authenticated app verification remain
-activation gates.
+The PostgreSQL 18 fixture requires opt-in `READINESS_PG_BIN` and is not exercised
+by ordinary CI; synthetic contract/adapter tests run there. Any live Neon
+inspection and authenticated app verification belong to a future compatible,
+separately reviewed design and its explicit owner gates. They cannot activate
+this historical candidate.
