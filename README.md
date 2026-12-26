@@ -18,6 +18,8 @@ The initial experience is centered on:
 
 The application will keep user data private even though the source repository is public.
 
+The web dependency overrides require patched `cross-spawn` 7.1.1+ and `minimatch` 11.0.8+ releases. Use the Node version in `web/.nvmrc` and the committed lockfile when installing dependencies.
+
 ## Planning documents
 
 - [November UI release scope](docs/releases/ui-auth-disabled-2026-11.md) — complete included surfaces, dependencies, judge regressions and code-only deployment gates.
