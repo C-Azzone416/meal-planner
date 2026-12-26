@@ -69,4 +69,6 @@ The feedback UI, authenticated proxy and isolated enrollment store are present i
 
 The migration also has unused per-instance authority and revision-store prerequisites. They are not a queue or delivery adapter; the existing feedback runtime remains in use until the separately reviewed queue, erase, installer and verification cutover is complete.
 
+The unused revision store includes atomic inventory and insertion with retained-row capacity checks. Report/media validation and the SDK attempt boundary remain separate; this does not change feedback behavior or setup.
+
 Automatic public-dependency Preview deployments are also paused in source before Vercel pull, build, deploy or alias calls. A public dependency classification does not establish target-specific database readiness or owner approval; changing a repository variable cannot lift this hold.
