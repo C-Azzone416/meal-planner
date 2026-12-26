@@ -187,6 +187,10 @@ function mealsOf(state: PlanInput): { meal: MealRef; recipe: Recipe; servings: n
   return meals
 }
 
+function addMealOncePerDay(meals: MealRef[], meal: MealRef): void {
+  if (!meals.some((existing) => existing.day === meal.day)) meals.push(meal)
+}
+
 function mealsLabel(meals: MealRef[]): string {
   return [...new Set(meals.map((meal) => meal.label))].join(' + ')
 }
@@ -223,9 +227,9 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
     for (const ingredient of recipe.ingredients) {
       if (ingredient.isPantry) {
         const pantryKey = normalizeName(ingredient.name)
-        pantryNames.set(pantryKey, pantryNames.get(pantryKey) ?? ingredient.name)
+        if (!pantryNames.has(pantryKey)) pantryNames.set(pantryKey, ingredient.name)
         const users = pantryUse.get(pantryKey) ?? []
-        if (!users.some((existing) => existing.day === meal.day)) users.push(meal)
+        addMealOncePerDay(users, meal)
         pantryUse.set(pantryKey, users)
         continue
       }
@@ -239,7 +243,7 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
         meals: [],
       }
       if (ingredient.quantity !== null) entry.total = (entry.total ?? 0) + ingredient.quantity * factor
-      if (!entry.meals.some((existing) => existing.day === meal.day)) entry.meals.push(meal)
+      addMealOncePerDay(entry.meals, meal)
       accumulators.set(key, entry)
     }
   }
@@ -287,11 +291,13 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
       }),
     )
   }
-  for (const low of state.pantryLow) {
-    const pantryKey = normalizeName(low)
+  const lowKeys = state.pantryLow.map(normalizeName)
+  fillSavedPantryNames(state.recipes, lowKeys, pantryNames)
+  for (const [index, low] of state.pantryLow.entries()) {
+    const pantryKey = lowKeys[index]
     // Its own identity (never merged with a regular row for the same word), so the signal and its progress survive.
     const key = pantryLowKey(low)
-    const name = pantryNames.get(pantryKey) ?? pantryDisplayName(state, pantryKey) ?? low
+    const name = pantryNames.get(pantryKey) ?? low
     rows.push(
       makeRow({ key, name, unit: '', aisle: 'Pantry aisle', quantity: null, meals: pantryUse.get(pantryKey) ?? [], source: 'pantry-low' }),
     )
@@ -324,13 +330,19 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
   return { rows, groups, byMeal, unassigned, noLongerNeeded, counts: { total: rows.length, toBuy: rows.length - checked, checked } }
 }
 
-function pantryDisplayName(state: PlanInput, pantryKey: string): string | undefined {
-  for (const recipe of state.recipes) {
+/** Keep planned spellings and take the first saved pantry match for each remaining low. */
+function fillSavedPantryNames(recipes: Recipe[], lowKeys: string[], names: Map<string, string>): void {
+  const missing = new Set(lowKeys.filter((key) => !names.has(key)))
+  if (missing.size === 0) return
+  for (const recipe of recipes) {
     for (const ingredient of recipe.ingredients) {
-      if (ingredient.isPantry && normalizeName(ingredient.name) === pantryKey) return ingredient.name
+      if (!ingredient.isPantry) continue
+      const key = normalizeName(ingredient.name)
+      if (!missing.delete(key)) continue
+      names.set(key, ingredient.name)
+      if (missing.size === 0) return
     }
   }
-  return undefined
 }
 
 /** The pantry shelf: every staple any saved recipe uses (plus anything marked low), sorted by name. */
@@ -349,7 +361,7 @@ export function derivePantry(state: PantryInput): PantryItem[] {
   for (const { meal, recipe } of mealsOf(state)) {
     for (const ingredient of recipe.ingredients) {
       const item = ingredient.isPantry ? items.get(normalizeName(ingredient.name)) : undefined
-      if (item && !item.usedBy.some((used) => used.day === meal.day)) item.usedBy.push(meal)
+      if (item) addMealOncePerDay(item.usedBy, meal)
     }
   }
   for (const key of lows) {
