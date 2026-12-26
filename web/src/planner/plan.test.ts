@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { dayWithRecipe, fillOrder, fillWeek, mulberry32, proposeSurprise, shuffle } from './plan'
+import { dayWithRecipe, fillOrder, fillWeek, mulberry32, proposeSurprise, seedFrom, shuffle } from './plan'
 import { reducer } from './reducer'
 import { createSeedState } from './seed'
 import { cleanSeed, emptyWeek, plannedDays, recipeOn, run, sequence } from './testing'
@@ -145,8 +145,13 @@ describe('fillWeek (Plan my week = fill only)', () => {
   })
 })
 
-describe('shuffle', () => {
-  test('is a permutation and does not mutate its input', () => {
+describe('random draws', () => {
+  test('a single draw gives an unsigned seed across the full 32-bit range', () => {
+    const draw = sequence([0, 0.5, 1 - Number.EPSILON])
+    expect([seedFrom(draw), seedFrom(draw), seedFrom(draw)]).toEqual([0, 0x80000000, 0xffffffff])
+  })
+
+  test('shuffle is a permutation and does not mutate its input', () => {
     const input = [1, 2, 3, 4, 5]
     const out = shuffle(input, mulberry32(3))
     expect([...out].sort()).toEqual(input)
@@ -238,7 +243,7 @@ describe('Surprise me (replace one selected night)', () => {
 
   test('with only the displayed recipe left it warns without drawing or clearing the suggestion', () => {
     const base = emptyWeek()
-    const [recipe] = base.recipes
+    const recipe = { ...base.recipes[0], defaultServings: 7 }
     const draw = vi.fn(rng())
     const first = proposeSurprise({ ...base, recipes: [recipe] }, 0, draw)
     expect(first.proposal).toEqual({ day: 0, recipeId: recipe.id, tried: [recipe.id] })
@@ -246,6 +251,7 @@ describe('Surprise me (replace one selected night)', () => {
     expect(draw).toHaveBeenCalledTimes(1)
     expect(next.proposal).toBe(first.proposal)
     expect(next.status).toEqual({ seq: first.seq + 1, kind: 'warning', text: 'There are no other saved recipes to try.' })
+    expect(run(next, { type: 'plan/keep' }).plan.nights[0].servings).toBe(7)
   })
 
   test('says so when no other recipe exists', () => {
@@ -477,11 +483,15 @@ describe('fillOrder', () => {
     expect(fillOrder(emptyWeek().plan, 2)).toEqual([1, 3, 4, 0, 5, 6, 2])
   })
   test('fillWeek assigns shuffled recipes in fill order and names the days in calendar order', () => {
-    const state = run(emptyWeek(), { type: 'rules/set', patch: { targetDinners: 4, prepDay: 2 } })
-    const draw = vi.fn(rng())
+    const base = emptyWeek()
+    const recipes = base.recipes.slice(0, 4)
+    const [a, b, c, d] = recipes
+    const state = run({ ...base, recipes }, { type: 'rules/set', patch: { targetDinners: 4, prepDay: 2 } })
+    // Keep d in place, then swap c with b and c with a.
+    const draw = vi.fn(sequence([0.99, 0.5, 0]))
     const next = fillWeek(state, draw)
     const ids = ([1, 3, 4, 0] as const).map((day) => recipeOn(next, day))
-    expect(ids).toEqual(shuffle(state.recipes, rng()).slice(0, 4).map((recipe) => recipe.id))
+    expect(ids).toEqual([c.id, a.id, b.id, d.id])
     expect(draw).toHaveBeenCalledTimes(state.recipes.length - 1)
     expect(next.undo?.message).toBe('Planned Sunday, Monday, Wednesday and Thursday')
     expect(next.undo?.plan).toBe(state.plan)
