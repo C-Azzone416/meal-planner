@@ -9,7 +9,6 @@ import {
   type ShoppingInput,
   type ShoppingList,
 } from './derive'
-import { formatAmount, formatQuantity } from './format'
 import { normalizeName, pantryLowKey, prepKey, shoppingKey } from './keys'
 import { createSeedState } from './seed'
 import { cleanSeed, emptyWeek, run } from './testing'
@@ -31,19 +30,6 @@ describe('keys and formatting', () => {
     expect(normalizeName('  Olive   oil (extra virgin)')).toBe('olive oil')
     expect(shoppingKey('Lemons', '')).toBe('lemon|')
     expect(prepKey('chili', 'dice')).toBe('chili:dice')
-  })
-  test('formats quarter fractions', () => {
-    expect(formatQuantity(1.25)).toBe('1¼')
-    expect(formatQuantity(0.5)).toBe('½')
-    expect(formatQuantity(3)).toBe('3')
-    expect(formatQuantity(0.004)).toBe('0.004')
-    expect(formatAmount(0.004, 'g')).toBe('0.004 g')
-    expect(formatQuantity(0.0000001)).toBe('0.0000001')
-    expect(formatAmount(2, 'can')).toBe('2 cans')
-    expect(formatAmount(1, 'small tub')).toBe('1 small tub')
-    expect(formatAmount(0.5, 'bunch')).toBe('½ bunch')
-    expect(formatAmount(2, 'lb')).toBe('2 lb')
-    expect(formatAmount(null, 'lb')).toBe('')
   })
   test('rounds up: ¼ for measures, ½ for bunches, whole for counts', () => {
     expect(roundQuantity(1.875, 'cup')).toBe(2)
@@ -190,19 +176,26 @@ describe('deriveShopping', () => {
     let state = run(cleanSeed(), { type: 'shopping/toggle', key })
     expect(row(state, 'salmon fillets', 'lb').checked).toBe(true)
     state = run(state, { type: 'plan/servings', day: 4, servings: 6 })
-    const salmon = row(state, 'salmon fillets', 'lb')
+    const list = deriveShopping(state)
+    const salmon = rowIn(list, 'salmon fillets', 'lb')
     expect(salmon).toMatchObject({ status: 'needs-more', checked: false, shortfall: 1, checkedQuantity: 2 })
     expect(salmon.note).toBe('need 1 more lb (you checked 2 lb)')
-    expect(deriveShopping(state).counts.toBuy).toBe(deriveShopping(state).counts.total)
+    expect(list.counts.toBuy).toBe(list.counts.total)
     // Ticking it again confirms the full amount.
     const confirmed = run(state, { type: 'shopping/toggle', key })
     expect(row(confirmed, 'salmon fillets', 'lb')).toMatchObject({ status: 'checked', checkedQuantity: 3 })
   })
 
-  test('count units: "need 1 more" without a unit', () => {
+  test('a checked count can need more without a unit', () => {
     const key = shoppingKey('lemons', '')
     const state = run(cleanSeed(), { type: 'shopping/toggle', key }, { type: 'plan/servings', day: 4, servings: 8 })
     expect(row(state, 'lemons').note).toBe('need 2 more (you checked 2)')
+  })
+
+  test('the extra amount and checked amount use their own plurals', () => {
+    const key = shoppingKey('broccoli', 'head')
+    const state = run(cleanSeed(), { type: 'shopping/toggle', key }, { type: 'plan/servings', day: 1, servings: 6 })
+    expect(row(state, 'broccoli', 'head').note).toBe('need 1 more head (you checked 2 heads)')
   })
 
   test('a decrease or no change keeps the row checked', () => {

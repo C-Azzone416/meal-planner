@@ -1,7 +1,7 @@
 /**
  * Pure derivations from PlannerState (docs/ux-decisions.md §3).
  */
-import { formatAmount, formatQuantity } from './format'
+import { formatAmount, formatShortfall } from './format'
 import { normalizeName, normalizeUnit, pantryLowKey, prepKey, shoppingKey } from './keys'
 import { AISLES, type Aisle, DAY_NAMES, type DayIndex, type PlannerState, type Progress, type Recipe } from './types'
 
@@ -195,13 +195,6 @@ function mealsLabel(meals: MealRef[]): string {
   return [...new Set(meals.map((meal) => meal.label))].join(' + ')
 }
 
-/** "1 more lb", "2 more", "½ more bunch" */
-function moreLabel(quantity: number, unit: string): string {
-  const amount = formatAmount(quantity, unit)
-  const q = formatQuantity(quantity)
-  return unit ? `${q} more ${amount.slice(q.length + 1)}` : `${q} more`
-}
-
 interface Accumulator {
   key: string
   name: string
@@ -272,7 +265,7 @@ export function deriveShopping(state: ShoppingInput): ShoppingList {
       shortfall,
       note:
         status === 'needs-more' && shortfall !== null && progress
-          ? `need ${moreLabel(shortfall, base.unit)} (you checked ${formatAmount(progress.checkedQuantity, base.unit)})`
+          ? `need ${formatShortfall(shortfall, base.unit)} (you checked ${formatAmount(progress.checkedQuantity, base.unit)})`
           : null,
     }
   }
