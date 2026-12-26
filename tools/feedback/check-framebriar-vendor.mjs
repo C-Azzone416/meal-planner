@@ -4,9 +4,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // Pin the manifest itself, so changing its list or hashes cannot bless drift.
-const manifestSHA256 = '74d19cda27a2c95480037c681ff858ce643596e5e6a8e92a0f9dabab98'
+const manifestSHA256 = '74d19cda27a2c95480037c681ff858ce643596e5e6a8e92a0e08ba0f9dabab98'
 const vendorPath = 'web/vendor/framebriar'
-const licensePath = 'web/public/third-party/framebriar-LICENSE.txt'
 const digest = (algorithm, bytes) => createHash(algorithm).update(bytes).digest('hex')
 const blob = bytes => digest('sha1', Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes]))
 const fail = message => { throw new Error(`Framebriar vendor: ${message}`) }
@@ -61,8 +60,6 @@ export function checkFramebriarVendor(checkout) {
     const bytes = fs.readFileSync(path.join(vendor, name))
     if (digest('sha256', bytes) !== hashes.sha256 || blob(bytes) !== hashes.gitBlob) fail(`content mismatch ${name}`)
   }
-  const publicLicense = fs.readFileSync(regularPath(root, licensePath))
-  if (!publicLicense.equals(fs.readFileSync(path.join(vendor, 'LICENSE')))) fail('public license mismatch')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

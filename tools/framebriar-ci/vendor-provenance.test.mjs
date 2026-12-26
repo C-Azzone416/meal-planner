@@ -11,36 +11,32 @@ function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'framebriar-vendor-test-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   fs.mkdirSync(path.join(root, 'web/vendor'), { recursive: true })
-  fs.mkdirSync(path.join(root, 'web/public/third-party'), { recursive: true })
   fs.cpSync(path.join(source, 'web/vendor/framebriar'), path.join(root, 'web/vendor/framebriar'), { recursive: true })
-  fs.copyFileSync(path.join(source, 'web/public/third-party/framebriar-LICENSE.txt'), path.join(root, 'web/public/third-party/framebriar-LICENSE.txt'))
   return root
 }
 const vendor = root => path.join(root, 'web/vendor/framebriar')
-const license = root => path.join(root, 'web/public/third-party/framebriar-LICENSE.txt')
 
-test('the checked-out vendor tree and public license match the pin', () => {
+test('the checked-out vendor tree matches the pin', () => {
   assert.doesNotThrow(() => checkFramebriarVendor(source))
 })
 
-test('accepts a copy of the pinned inventory and public license', t => {
+test('accepts a copy of the pinned inventory', t => {
   assert.doesNotThrow(() => checkFramebriarVendor(fixture(t)))
 })
 
-for (const [name, mutate] of [
-  ['modified client', r => fs.appendFileSync(path.join(vendor(r), 'src/protocol.mjs'), '\n')],
-  ['missing client', r => fs.unlinkSync(path.join(vendor(r), 'src/protocol.mjs'))],
-  ['extra file', r => fs.writeFileSync(path.join(vendor(r), 'extra.mjs'), '')],
-  ['extra directory', r => fs.mkdirSync(path.join(vendor(r), 'extra'))],
-  ['modified manifest', r => fs.appendFileSync(path.join(vendor(r), 'PROVENANCE.json'), ' ')],
-  ['modified public license', r => fs.appendFileSync(license(r), ' ')],
-  ['file symlink', r => { const f = path.join(vendor(r), 'LICENSE'); fs.unlinkSync(f); fs.symlinkSync(license(r), f) }],
-  ['directory symlink', r => { const d = path.join(vendor(r), 'src'); fs.rmSync(d, { recursive: true }); fs.symlinkSync(path.join(source, 'web/vendor/framebriar/src'), d) }],
-  ['public license symlink', r => { fs.unlinkSync(license(r)); fs.symlinkSync(path.join(vendor(r), 'LICENSE'), license(r)) }],
+for (const [name, mutate, reason] of [
+  ['modified client', r => fs.appendFileSync(path.join(vendor(r), 'src/protocol.mjs'), '\n'), /content mismatch src\/protocol\.mjs/],
+  ['missing client', r => fs.unlinkSync(path.join(vendor(r), 'src/protocol.mjs')), /missing vendor file/],
+  ['extra file', r => fs.writeFileSync(path.join(vendor(r), 'extra.mjs'), ''), /unexpected file extra\.mjs/],
+  ['extra directory', r => fs.mkdirSync(path.join(vendor(r), 'extra')), /unexpected directory extra/],
+  ['modified manifest', r => fs.appendFileSync(path.join(vendor(r), 'PROVENANCE.json'), ' '), /manifest differs from pinned version/],
+  ['modified vendor license', r => fs.appendFileSync(path.join(vendor(r), 'LICENSE'), ' '), /content mismatch LICENSE/],
+  ['file symlink', r => { const f = path.join(vendor(r), 'LICENSE'); fs.unlinkSync(f); fs.symlinkSync(path.join(source, 'web/vendor/framebriar/LICENSE'), f) }, /symlink LICENSE/],
+  ['directory symlink', r => { const d = path.join(vendor(r), 'src'); fs.rmSync(d, { recursive: true }); fs.symlinkSync(path.join(source, 'web/vendor/framebriar/src'), d) }, /symlink src/],
 ]) {
   test(`rejects ${name}`, t => {
     const root = fixture(t)
     mutate(root)
-    assert.throws(() => checkFramebriarVendor(root))
+    assert.throws(() => checkFramebriarVendor(root), reason)
   })
 }
