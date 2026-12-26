@@ -96,6 +96,22 @@ test('loads a recipe by direct URL', async () => {
   expect(link.getAttribute('href')).toBe('/week')
 })
 
+test.each([
+  { seconds: 3599, clock: '59:59' },
+  { seconds: 3600, clock: '1:00:00' },
+  { seconds: 3601, clock: '1:00:01' },
+  { seconds: 3630, clock: '1:00:30' },
+])('recipe detail preserves a $seconds-second step timer', async ({ seconds, clock }) => {
+  const seed = createSeedState()
+  seed.recipes = seed.recipes.map(recipe => recipe.id === 'red-lentil-coconut-soup'
+    ? { ...recipe, cookTonight: recipe.cookTonight.map((step, index) => index === 0 ? { ...step, timerSeconds: seconds } : step) }
+    : recipe)
+  const storage = memoryStorage(JSON.stringify(toPersisted(seed)))
+  renderApp('/recipes/red-lentil-coconut-soup', makeService(), storage)
+  await screen.findByRole('heading', { name: 'Red lentil coconut soup' })
+  expect(screen.getByText(`Timer ${clock}`)).toBeTruthy()
+})
+
 test('shows an in-page not-found for an unknown recipe, on detail and edit', async () => {
   const { router } = renderApp('/recipes/nope')
   expect(await screen.findByRole('heading', { name: 'Recipe not found' })).toBeTruthy()
