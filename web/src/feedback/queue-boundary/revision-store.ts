@@ -6,6 +6,36 @@ export type ScopeLock = <T>(name: string, work: () => Promise<T>) => Promise<T>
 export type Capture = Readonly<{ ref: string; incarnation: string; revision: number }>
 type State = { incarnation: string; revision: number }
 type Predicate = (value: unknown) => unknown
+// The caller must validate the report and hash the actual media before capture
+// expires. This primitive accounts for opaque, prevalidated identities only.
+export type InventoryRow = {
+  id: string
+  identity: string
+  media: Blob | null
+  mediaDigest: string | null
+  queuedAt: number
+  attempts: number
+  nextAttemptAt: number
+  code: string | null
+}
+const inventoryFields = ['id', 'identity', 'media', 'mediaDigest', 'queuedAt', 'attempts', 'nextAttemptAt', 'code']
+const isInventoryRow = (value: unknown): value is InventoryRow => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as InventoryRow
+  if (Object.keys(row).length !== inventoryFields.length || !inventoryFields.every(key => Object.hasOwn(row, key))) return false
+  return typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 128 &&
+    typeof row.identity === 'string' && row.identity.length > 0 && row.identity.length <= 16384 &&
+    (row.media === null ? row.mediaDigest === null : row.media instanceof Blob &&
+      Number.isSafeInteger(row.media.size) && typeof row.mediaDigest === 'string' && /^[a-f0-9]{64}$/.test(row.mediaDigest)) &&
+    Number.isSafeInteger(row.queuedAt) && row.queuedAt >= 0 &&
+    Number.isSafeInteger(row.attempts) && row.attempts >= 0 && row.attempts <= 32 &&
+    Number.isSafeInteger(row.nextAttemptAt) && row.nextAttemptAt >= 0 &&
+    (row.code === null || (typeof row.code === 'string' && row.code.length <= 64))
+}
+const sameIdentity = (a: InventoryRow, b: InventoryRow) =>
+  a.id === b.id && a.identity === b.identity && a.mediaDigest === b.mediaDigest &&
+  (a.media === null ? b.media === null : b.media !== null && a.media.size === b.media.size && a.media.type === b.media.type)
+const inventoryError = (code: string) => Object.assign(new Error('feedback inventory unavailable'), { code })
 function decision(value: unknown): unknown {
   // Asynchronous decisions are never authorization. Consume rejected promises
   // without treating them as a transaction result.
@@ -56,7 +86,7 @@ export function createRevisionStore(options: {
     } finally { db.close() }
   }
   function allowed(authorized: () => boolean, signal?: AbortSignal) {
-    return !signal?.aborted && authorized() === true
+    return !signal?.aborted && authorized() === true && !signal?.aborted
   }
   function readState(tx: IDBTransaction, accept: (state: State) => void, fail: (error: Error) => void) {
     const request = tx.objectStore('meta').get('state')
@@ -87,6 +117,32 @@ export function createRevisionStore(options: {
         if (!check(capture, authorized, state, signal)) return fail(stale())
         getRow(tx, id, value => { if (!allowed(authorized, signal)) throw stale(); return value }, done, fail)
       }, fail), signal)
+    },
+    addInventory(capture: Capture, authorized: () => boolean, value: InventoryRow, signal?: AbortSignal) {
+      // No mutable transaction callback escapes. Copy before waiting for the lock.
+      const row = structuredClone(value)
+      if (!isInventoryRow(row) || row.attempts !== 0 || row.nextAttemptAt !== 0 || row.code !== null) throw inventoryError('invalid-input')
+      return lock(name, () => transaction<'added' | 'existing'>('readwrite', (tx, done, fail) => readState(tx, state => {
+        if (!check(capture, authorized, state, signal)) return fail(stale())
+        const rows = tx.objectStore('rows'), request = rows.getAll()
+        request.onsuccess = () => {
+          try {
+            const inventory: unknown = request.result
+            if (!Array.isArray(inventory) || !inventory.every(isInventoryRow)) throw inventoryError('inventory-unavailable')
+            let bytes = 0
+            for (const item of inventory as InventoryRow[]) {
+              bytes += item.media?.size ?? 0
+              if (!Number.isSafeInteger(bytes)) throw inventoryError('inventory-unavailable')
+            }
+            const existing = (inventory as InventoryRow[]).find(item => item.id === row.id)
+            if (existing && !sameIdentity(existing, row)) throw inventoryError('conflict')
+            if (!existing && (inventory.length >= 10 || bytes + (row.media?.size ?? 0) > 32 * 1024 * 1024)) throw inventoryError('storage-full')
+            if (!allowed(authorized, signal)) throw stale()
+            if (!existing) rows.add(row)
+            done(existing ? 'existing' : 'added')
+          } catch (error) { fail(error instanceof Error ? error : stale()) }
+        }
+      }, fail), signal))
     },
     put(capture: Capture, authorized: () => boolean, id: string, value: { id: string }, approve: Predicate, signal?: AbortSignal) {
       // Copy before waiting for the lock; the caller cannot change the proposed row.
