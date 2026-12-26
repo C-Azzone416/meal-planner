@@ -63,4 +63,4 @@ Planning baseline: **ready for review**. Any item labeled **Proposed** or **Unre
 
 ## Framebriar integration candidate
 
-The feedback UI, authenticated proxy and isolated enrollment store are present in this candidate. Feedback remains disabled. Private Preview deployment, target-specific migration readiness and runtime setup require independent review and approval. No live receipt has been verified. See [feedback runbook](docs/runbooks/framebriar.md) and the [current secure CI boundary](docs/runbooks/framebriar-ci-wiring.md).
+The feedback UI, authenticated proxy and isolated enrollment store are present in this candidate. Feedback remains disabled. An inert, MIT-licensed client source snapshot and provenance are in `web/vendor/framebriar`; the application still uses the existing package and the snapshot does not change installation or activation. Private Preview deployment, target-specific migration readiness and runtime setup require independent review and approval. No live receipt has been verified. See [feedback runbook](docs/runbooks/framebriar.md) and the [current secure CI boundary](docs/runbooks/framebriar-ci-wiring.md).
