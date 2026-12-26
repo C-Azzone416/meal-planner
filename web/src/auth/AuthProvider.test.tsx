@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
+import { draftReviewClient } from '../drafts/api'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthProvider'
 import { AuthSessionEstablishmentError, type AuthService } from './service'
@@ -178,4 +181,135 @@ test('StrictMode initial session can read a current token', async () => {
   await screen.findByText('signed-in:a')
   await expect(auth.getToken()).resolves.toBe('current')
   expect(service.getToken).toHaveBeenCalledTimes(1)
+})
+
+const testAccount = (id: string) => ({ id, email: `${id}@example.test`, emailVerified: true })
+function tokenService(read: AuthService['getAccessToken']): AuthService {
+  return {
+    getSession: vi.fn().mockResolvedValue(testAccount('a')),
+    getAccessToken: read,
+    signInWithPassword: vi.fn().mockImplementation(async (id: string) => testAccount(id)),
+    sendPasswordResetCode: vi.fn(), setPassword: vi.fn(), signOut: vi.fn(),
+  }
+}
+function renderAuth(service: AuthService) {
+  const factory = async () => service
+  return renderHook(() => useAuth(), {
+    wrapper: ({ children }: { children: ReactNode }) => <AuthProvider serviceFactory={factory}>{children}</AuthProvider>,
+  })
+}
+
+test.each(['resolve', 'reject'] as const)(
+  'old pairing client %s cannot expire the new account', async (outcome) => {
+    const pending = deferred<string | null>()
+    const read = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue('b-token')
+    const ended = vi.fn()
+    const fetcher = vi.fn() as unknown as typeof fetch
+    window.addEventListener('feedback-session-ended', ended)
+    try {
+      const { result } = renderAuth(tokenService(read))
+      await waitFor(() => expect(result.current.status).toBe('signed-in'))
+      const { getAccessToken, expireSession } = result.current
+      const client = draftReviewClient(() => getAccessToken('a'), expireSession, fetcher)
+      const request = client.approvePairing('23456789', '0123abcd')
+      const rejected = expect(request).rejects.toThrow()
+      expect(read).toHaveBeenCalledWith('a')
+      await act(async () => { await result.current.signInWithPassword('b', 'pw') })
+      expect(result.current.user?.id).toBe('b')
+      if (outcome === 'resolve') pending.resolve('a-token')
+      else pending.reject(new Error('offline'))
+      await act(async () => { await rejected })
+      expect(fetcher).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
+      expect(result.current.status).toBe('signed-in')
+      expect(result.current.user?.id).toBe('b')
+      await expect(result.current.getAccessToken('b')).resolves.toBe('b-token')
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally {
+      window.removeEventListener('feedback-session-ended', ended)
+    }
+  },
+)
+
+test('current pairing token null expires once without a fetch', async () => {
+  const ended = vi.fn()
+  const fetcher = vi.fn() as unknown as typeof fetch
+  const read = vi.fn().mockResolvedValue(null)
+  window.addEventListener('feedback-session-ended', ended)
+  try {
+    const { result } = renderAuth(tokenService(read))
+    await waitFor(() => expect(result.current.status).toBe('signed-in'))
+    const { getAccessToken, expireSession } = result.current
+    const client = draftReviewClient(() => getAccessToken('a'), expireSession, fetcher)
+    await act(async () => { await expect(client.approvePairing('23456789', '0123abcd')).rejects.toThrow() })
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(result.current.status).toBe('signed-out')
+    expect(result.current.user).toBeNull()
+    act(() => expireSession())
+    expect(ended).toHaveBeenCalledTimes(1)
+  } finally {
+    window.removeEventListener('feedback-session-ended', ended)
+  }
+})
+
+test.each(['same account', 'A/B/A'] as const)('saved expiry is inert after %s', async (scenario) => {
+  const ended = vi.fn()
+  window.addEventListener('feedback-session-ended', ended)
+  try {
+    const { result } = renderAuth(tokenService(vi.fn().mockResolvedValue('token')))
+    await waitFor(() => expect(result.current.status).toBe('signed-in'))
+    const oldExpire = result.current.expireSession
+    if (scenario === 'A/B/A') await act(async () => { await result.current.signInWithPassword('b', 'pw') })
+    await act(async () => { await result.current.signInWithPassword('a', 'pw') })
+    act(() => oldExpire())
+    expect(result.current.status).toBe('signed-in')
+    expect(result.current.user?.id).toBe('a')
+    expect(ended).not.toHaveBeenCalled()
+    const currentExpire = result.current.expireSession
+    act(() => { currentExpire(); currentExpire() })
+    expect(result.current.status).toBe('signed-out')
+    expect(result.current.user).toBeNull()
+    expect(ended).toHaveBeenCalledTimes(1)
+  } finally {
+    window.removeEventListener('feedback-session-ended', ended)
+  }
+})
+
+test('current fallback null expires the session', async () => {
+  const ended = vi.fn()
+  const read = vi.fn().mockResolvedValue(null)
+  window.addEventListener('feedback-session-ended', ended)
+  try {
+    const { result } = renderAuth(tokenService(read))
+    await waitFor(() => expect(result.current.status).toBe('signed-in'))
+    await act(async () => { await expect(result.current.getToken()).rejects.toBeInstanceOf(AuthSessionEstablishmentError) })
+    expect(read).toHaveBeenCalledWith('a')
+    expect(result.current.status).toBe('signed-out')
+    expect(result.current.user).toBeNull()
+    expect(ended).toHaveBeenCalledTimes(1)
+  } finally {
+    window.removeEventListener('feedback-session-ended', ended)
+  }
+})
+
+test('late establishment error after unmount emits no session event', async () => {
+  const pending = deferred<string>()
+  const ended = vi.fn()
+  const service = { ...tokenService(undefined), getToken: vi.fn().mockReturnValue(pending.promise) }
+  window.addEventListener('feedback-session-ended', ended)
+  try {
+    const { result, unmount } = renderAuth(service)
+    await waitFor(() => expect(result.current.status).toBe('signed-in'))
+    expect(result.current.user?.id).toBe('a')
+    const rejected = expect(result.current.getToken()).rejects.toBeInstanceOf(AuthSessionEstablishmentError)
+    expect(service.getToken).toHaveBeenCalledWith('a')
+    unmount()
+    pending.reject(new AuthSessionEstablishmentError())
+    await rejected
+    expect(ended).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('feedback-session-ended', ended)
+  }
 })

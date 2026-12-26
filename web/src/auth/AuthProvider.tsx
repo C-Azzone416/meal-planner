@@ -168,12 +168,13 @@ export function AuthProvider({
   }, [service, retire])
 
   const expireSession = useCallback(() => {
+    if (!lifetime || currentLifetime.current !== lifetime) return
     retire()
     window.dispatchEvent(new Event('feedback-session-ended'))
     setUser(null)
     setNotice(SESSION_ENDED_NOTICE)
     setStatus((current) => (current === 'signed-in' ? 'signed-out' : current))
-  }, [retire])
+  }, [lifetime, retire])
 
   const getAccessToken = useCallback(
     async (expectedAccountId: string) => {
