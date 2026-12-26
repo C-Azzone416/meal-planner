@@ -6,17 +6,23 @@ import {
   deriveShopping,
   planSummary,
   roundQuantity,
+  type ShoppingInput,
+  type ShoppingList,
 } from './derive'
 import { formatAmount, formatQuantity } from './format'
 import { normalizeName, pantryLowKey, prepKey, shoppingKey } from './keys'
 import { createSeedState } from './seed'
-import { cleanSeed, run } from './testing'
+import { cleanSeed, emptyWeek, run } from './testing'
+import type { Ingredient } from './types'
 
-const row = (state: ReturnType<typeof cleanSeed>, name: string, unit = '') => {
-  const found = deriveShopping(state).rows.find((r) => r.key === shoppingKey(name, unit))
-  if (!found) throw new Error(`no row for ${name}`)
+const rowIn = (list: ShoppingList, name: string, unit = '') => {
+  const key = shoppingKey(name, unit)
+  const found = list.rows.find((r) => r.key === key)
+  if (!found) throw new Error(`no row for ${key}`)
   return found
 }
+
+const row = (state: ShoppingInput, name: string, unit = '') => rowIn(deriveShopping(state), name, unit)
 
 describe('keys and formatting', () => {
   test('normalises names so plurals and case match', () => {
@@ -54,7 +60,7 @@ describe('keys and formatting', () => {
 describe('deriveShopping', () => {
   test('seed week reproduces the sample list (Mon/Wed/Thu)', () => {
     const list = deriveShopping(cleanSeed())
-    const amount = (name: string, unit = '') => row(cleanSeed(), name, unit).amount
+    const amount = (name: string, unit = '') => rowIn(list, name, unit).amount
     expect(amount('yellow onions')).toBe('3')
     expect(amount('sweet potatoes')).toBe('2')
     expect(amount('broccoli', 'head')).toBe('2 heads')
@@ -70,9 +76,12 @@ describe('deriveShopping', () => {
     expect(list.groups.map((g) => g.aisle)).toEqual(['Produce', 'Meat & fish', 'Dairy', 'Pantry aisle'])
   })
 
-  test('shows which meals need a consolidated row', () => {
-    const onions = row(cleanSeed(), 'yellow onions')
-    expect(onions.mealsLabel).toBe('chicken + chili')
+  test('counts every ingredient but lists each meal once on a shared row', () => {
+    const state = cleanSeed()
+    const chili = state.recipes.find((r) => r.id === 'bean-sweet-potato-chili')!
+    chili.ingredients.push({ id: 'garnish', name: 'Yellow Onion', quantity: 1, unit: '', aisle: 'Produce', isPantry: false })
+    const onions = row(state, 'yellow onions')
+    expect(onions).toMatchObject({ name: 'yellow onions', quantity: 4, mealsLabel: 'chicken + chili' })
     expect(onions.meals.map((m) => m.day)).toEqual([1, 3])
   })
 
@@ -89,20 +98,59 @@ describe('deriveShopping', () => {
     expect(oil).toMatchObject({ aisle: 'Pantry aisle', source: 'pantry-low', amount: 'running low', mealsLabel: 'chicken + salmon' })
     const key = pantryLowKey('olive oil')
     const checkedLow = run(state, { type: 'shopping/toggle', key })
-    expect(checkedLow.progress.shoppingChecked[key]).toBeDefined()
+    expect(checkedLow.progress.shoppingChecked[key]).toEqual({ name: 'olive oil', unit: '', aisle: 'Pantry aisle', checkedQuantity: null })
     expect(run(checkedLow, { type: 'pantry/toggleLow', name: 'olive oil' }).progress.shoppingChecked[key]).toBeUndefined()
     const toggledOff = run(state, { type: 'pantry/toggleLow', name: 'olive oil' })
     expect(deriveShopping(toggledOff).rows.find((r) => r.name === 'olive oil')).toBeUndefined()
   })
 
+  test('a checked low keeps its progress when its spelling switches from first planned to first saved', () => {
+    const state = cleanSeed()
+    const [chicken, chili, salmon, soup] = state.recipes
+    const oil: Ingredient = {
+      id: 'extra-oil', name: 'Olive Oil (to finish)', quantity: 1, unit: 'tbsp', aisle: 'Pantry aisle', isPantry: true,
+    }
+    // Soup is saved first but unplanned. Chicken and salmon already use plain "olive oil".
+    const recipes = [
+      { ...soup, ingredients: [oil, ...soup.ingredients] },
+      { ...chicken, ingredients: [{ ...oil, name: 'Olive Oil (marinade)' }, ...chicken.ingredients] },
+      chili,
+      salmon,
+    ]
+    const input = { ...state, recipes, pantryLow: ['olive oil', 'Curry Powder'] }
+    const key = pantryLowKey('olive oil')
+    const planned = deriveShopping(input).rows.find((r) => r.key === key)
+    expect(planned).toMatchObject({ name: 'Olive Oil (marinade)', meals: [{ day: 1 }, { day: 4 }], mealsLabel: 'chicken + salmon' })
+    const staple = derivePantry(input).find((item) => item.key === 'olive oil')
+    expect(staple?.name).toBe('Olive Oil (to finish)')
+    expect(staple?.usedBy.map((meal) => meal.day)).toEqual([1, 4])
+    expect(staple?.usedByRecipes.map((recipe) => recipe.id)).toEqual([soup.id, chicken.id, salmon.id])
+
+    const cleared = run(input, { type: 'shopping/toggle', key }, { type: 'plan/open', day: 1 }, { type: 'plan/open', day: 4 })
+    const list = deriveShopping(cleared)
+    expect(list.unassigned).toMatchObject([
+      { name: 'curry powder', checked: false },
+      { key, name: 'Olive Oil (to finish)', meals: [], status: 'checked', checked: true, checkedQuantity: null },
+    ])
+    expect(list.noLongerNeeded).toEqual([])
+  })
+
+  test('keeps duplicate lows and each raw spelling without a saved pantry match', () => {
+    // Limes occur only as regular ingredients. Both raw names share a key.
+    const pantryLow = ['Lime (zest)', 'italian seasoning', 'Lime (juice)', 'italian seasoning', 'Garam Masala']
+    const list = deriveShopping({ ...emptyWeek(), pantryLow })
+    expect(list.rows.map((r) => r.name)).toEqual(['Garam Masala', 'Italian seasoning', 'Italian seasoning', 'Lime (juice)', 'Lime (zest)'])
+  })
+
   test('serving changes scale linearly with sensible rounding', () => {
     // Salmon 2 lb for 4 -> 6 servings = 3 lb; orzo 1¼ cup * 1.5 = 1.875 -> 2 cup; dill ½ * 1.5 -> 1 bunch.
-    const state = run(cleanSeed(), { type: 'plan/servings', day: 4, servings: 6 })
-    expect(row(state, 'salmon fillets', 'lb').quantity).toBe(3)
-    expect(row(state, 'orzo', 'cup').amount).toBe('2 cups')
-    expect(row(state, 'dill', 'bunch').amount).toBe('1 bunch')
+    const state = cleanSeed()
+    const list = deriveShopping(run(state, { type: 'plan/servings', day: 4, servings: 6 }))
+    expect(rowIn(list, 'salmon fillets', 'lb').quantity).toBe(3)
+    expect(rowIn(list, 'orzo', 'cup').amount).toBe('2 cups')
+    expect(rowIn(list, 'dill', 'bunch').amount).toBe('1 bunch')
     // 5 servings: 2.5 lb
-    expect(row(run(cleanSeed(), { type: 'plan/servings', day: 4, servings: 5 }), 'salmon fillets', 'lb').amount).toBe('2½ lb')
+    expect(row(run(state, { type: 'plan/servings', day: 4, servings: 5 }), 'salmon fillets', 'lb').amount).toBe('2½ lb')
   })
 
   test('totals are rounded once, not per meal', () => {
@@ -192,8 +240,8 @@ describe('deriveShopping', () => {
   test('byMeal groups rows under each planned meal', () => {
     const { byMeal } = deriveShopping(cleanSeed())
     expect(byMeal.map((m) => m.meal.label)).toEqual(['chicken', 'chili', 'salmon'])
-    expect(byMeal[0].rows.map((r) => r.name)).toContain('yellow onions')
-    expect(byMeal[1].rows.map((r) => r.name)).toContain('yellow onions')
+    const key = shoppingKey('yellow onions', '')
+    expect(byMeal.map(({ rows }) => rows.filter((r) => r.key === key).length)).toEqual([1, 1, 0])
   })
 
   test('recipe edits recalculate and surface a status', () => {
@@ -211,7 +259,7 @@ describe('deriveShopping', () => {
   })
 
   test('an empty week gives an empty list', () => {
-    const list = deriveShopping({ ...cleanSeed(), plan: { revision: 0, nights: cleanSeed().plan.nights.map((n) => ({ day: n.day, status: 'open' as const, pinned: false })) } })
+    const list = deriveShopping({ ...emptyWeek(), pantryLow: [] })
     expect(list.rows).toEqual([])
     expect(list.counts).toEqual({ total: 0, toBuy: 0, checked: 0 })
   })
@@ -224,7 +272,9 @@ describe('derivePantry', () => {
     const oil = pantry.find((p) => p.key === 'olive oil')
     expect(oil?.low).toBe(true)
     expect(oil?.usedBy.map((m) => m.label)).toEqual(['chicken', 'salmon'])
-    expect(oil?.usedByRecipes.length).toBeGreaterThan(2)
+    expect(oil?.usedByRecipes.map((r) => r.id)).toEqual([
+      'gochujang-chicken', 'salmon-lemon-herb-orzo', 'red-lentil-coconut-soup', 'gnocchi-peppers', 'mushroom-leek-risotto',
+    ])
     expect(pantry.find((p) => p.key === 'ground cumin')?.low).toBe(false)
     expect(pantry.find((p) => p.key === 'curry powder')?.usedBy).toEqual([])
   })
