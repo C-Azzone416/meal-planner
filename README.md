@@ -74,3 +74,5 @@ The migration also has unused per-instance authority and revision-store prerequi
 The unused revision store includes atomic inventory and insertion with retained-row capacity checks. Report/media validation and the SDK attempt boundary remain separate; this does not change feedback behavior or setup.
 
 Automatic public-dependency Preview deployments are also paused in source before Vercel pull, build, deploy or alias calls. A public dependency classification does not establish target-specific database readiness or owner approval; changing a repository variable cannot lift this hold.
+
+Framebriar runtime credential keys belong only in the Production Sensitive environment, created and pasted by Caroline or Bagel. Preview feedback stays off; CI verification uses synthetic fixtures and fake service responses. See the [current setup policy](docs/runbooks/framebriar.md).
