@@ -67,12 +67,13 @@ export function dayWithRecipe(state: PlannerState, recipeId: string, except?: Da
   return state.plan.nights.find((night) => night.status === 'planned' && night.recipeId === recipeId && night.day !== except)?.day
 }
 
-function plannedRecipeIds(state: PlannerState): Set<string> {
-  const ids = new Set<string>()
+/** Filter in saved order so the same seed still picks the same recipe. */
+function availableRecipes(state: PlannerState, tried: readonly string[] = []): Recipe[] {
+  const excluded = new Set(tried)
   for (const night of state.plan.nights) {
-    if (night.status === 'planned' && night.recipeId) ids.add(night.recipeId)
+    if (night.status === 'planned' && night.recipeId) excluded.add(night.recipeId)
   }
-  return ids
+  return state.recipes.filter((recipe) => !excluded.has(recipe.id))
 }
 
 export function withStatus(state: PlannerState, kind: StatusKind, text: string): PlannerState {
@@ -158,17 +159,16 @@ export function fillWeek(state: PlannerState, rng: Rng): PlannerState {
     return withStatus(state, 'warning', 'There are no open nights to fill. Open a night first.')
   }
 
-  const used = plannedRecipeIds(state)
-  const pool = shuffle(state.recipes.filter((recipe) => !used.has(recipe.id)), rng)
+  const pool = shuffle(availableRecipes(state), rng)
   if (pool.length === 0) {
     return withStatus(state, 'warning', 'Every saved recipe is already in your week, so there is nothing new to plan.')
   }
 
   const take = Math.min(need, slots.length, pool.length)
   const chosen = slots.slice(0, take)
-  let next = nights
+  const next = nights.slice()
   chosen.forEach((day, index) => {
-    next = replaceNight(next, planned(day, pool[index]))
+    next[day] = planned(day, pool[index])
   })
   const days = [...chosen].sort((a, b) => a - b)
   const message = `Planned ${joinList(days.map(dayName))}`
@@ -195,26 +195,44 @@ export function proposeSurprise(state: PlannerState, day: DayIndex, rng: Rng): P
     return withStatus(state, 'warning', `${name} is pinned. Unpin it to let Surprise me swap it.`)
   }
 
-  const inWeek = plannedRecipeIds(state)
   const previous = state.proposal?.day === day ? state.proposal : null
-  const tried = previous?.tried ?? []
-  let candidates = state.recipes.filter((recipe) => !inWeek.has(recipe.id) && !tried.includes(recipe.id))
-  let nextTried = tried
-  if (candidates.length === 0 && tried.length > 0) {
+  let tried = previous?.tried ?? []
+  let candidates = availableRecipes(state, tried)
+  if (candidates.length === 0 && previous && tried.length > 0) {
     // Everything has been offered once: start over, but never repeat the one on screen.
-    candidates = state.recipes.filter((recipe) => !inWeek.has(recipe.id) && recipe.id !== previous?.recipeId)
-    nextTried = previous ? [previous.recipeId] : []
+    tried = [previous.recipeId]
+    candidates = availableRecipes(state, tried)
   }
   if (candidates.length === 0) {
     return withStatus(state, 'warning', 'There are no other saved recipes to try.')
   }
   const pick = candidates[Math.min(candidates.length - 1, Math.floor(rng() * candidates.length))]
   const seq = state.seq + 1
-  return { ...state, seq, status: null, proposal: { day, recipeId: pick.id, tried: [...nextTried, pick.id] } }
+  return { ...state, seq, status: null, proposal: { day, recipeId: pick.id, tried: [...tried, pick.id] } }
 }
 
 export function cancelProposal(state: PlannerState): PlannerState {
   return state.proposal ? { ...state, proposal: null } : state
+}
+
+function placeRecipe(
+  state: PlannerState,
+  night: Night,
+  recipe: Recipe,
+  source: 'assign' | 'keep',
+  servings?: number,
+): PlannerState {
+  const { day } = night
+  const elsewhere = dayWithRecipe(state, recipe.id, day)
+  if (elsewhere !== undefined) {
+    const next = source === 'keep' ? cancelProposal(state) : state
+    return withStatus(next, 'warning', `${recipe.title} is already on ${dayName(elsewhere)}`)
+  }
+  const name = dayName(day)
+  const message = night.status === 'planned' ? `Swapped ${name} to ${recipe.title}` : `Planned ${name}: ${recipe.title}`
+  const nights = replaceNight(state.plan.nights, planned(day, recipe, servings))
+  const status: CommitOptions['status'] = source === 'assign' ? { kind: 'success', text: message } : undefined
+  return commit(state, nights, message, { status })
 }
 
 /** Keep it: apply the pending proposal. */
@@ -224,15 +242,9 @@ export function keepProposal(state: PlannerState): PlannerState {
   const recipe = findRecipe(state, proposal.recipeId)
   const night = state.plan.nights[proposal.day]
   if (!recipe || night.status === 'skipped' || night.pinned) {
-    return withStatus({ ...state, proposal: null }, 'warning', 'That suggestion is no longer available.')
+    return withStatus(cancelProposal(state), 'warning', 'That suggestion is no longer available.')
   }
-  const name = dayName(proposal.day)
-  const elsewhere = dayWithRecipe(state, recipe.id, proposal.day)
-  if (elsewhere !== undefined) {
-    return withStatus({ ...state, proposal: null }, 'warning', `${recipe.title} is already on ${dayName(elsewhere)}`)
-  }
-  const message = night.status === 'planned' ? `Swapped ${name} to ${recipe.title}` : `Planned ${name}: ${recipe.title}`
-  return commit(state, replaceNight(state.plan.nights, planned(proposal.day, recipe)), message)
+  return placeRecipe(state, night, recipe, 'keep')
 }
 
 /** Explicitly put a recipe on a night (open, or planned-but-not-pinned). Skipped and pinned nights refuse. */
@@ -244,13 +256,7 @@ export function assignRecipe(state: PlannerState, day: DayIndex, recipeId: strin
   if (night.status === 'skipped') return withStatus(state, 'warning', `${name} is skipped — make it open first.`)
   if (night.pinned) return withStatus(state, 'warning', `${name} is pinned. Unpin it first.`)
   if (night.status === 'planned' && night.recipeId === recipeId) return state // already there
-  const elsewhere = dayWithRecipe(state, recipe.id, day)
-  if (elsewhere !== undefined) return withStatus(state, 'warning', `${recipe.title} is already on ${dayName(elsewhere)}`)
-  const message = night.status === 'planned' ? `Swapped ${name} to ${recipe.title}` : `Planned ${name}: ${recipe.title}`
-  const count = servings === undefined ? recipe.defaultServings : clampServings(servings)
-  return commit(state, replaceNight(state.plan.nights, planned(day, recipe, count)), message, {
-    status: { kind: 'success', text: message },
-  })
+  return placeRecipe(state, night, recipe, 'assign', servings)
 }
 
 /** Move a planned night to another night; swaps if the target is planned. Pins travel with the meal. */
